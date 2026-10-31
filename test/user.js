@@ -9,3 +9,5 @@ user_pref("app.update.staging.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("userChromeJS.enabled", true);
 user_pref("userChromeJS.firstRunShown", true);
+user_pref("dom.disable_open_during_load", false);
+user_pref("browser.dom.window.dump.enabled", true);

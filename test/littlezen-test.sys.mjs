@@ -78,6 +78,8 @@ function modules() {
     ...ChromeUtils.importESModule(
       "moz-src:///browser/components/sessionstore/SessionStore.sys.mjs"
     ),
+    ...ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs"),
+    ...ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs"),
   };
 }
 
@@ -136,9 +138,47 @@ function killThisProcess() {
 const documentId = browser =>
   browser.browsingContext?.currentWindowGlobal?.innerWindowId;
 
-// macOS's virtual key code for O, and the widget flag for the left command key.
+// macOS virtual key codes, and the widget flag for the left command key.
 const NATIVE_KEY_O = 31;
+const NATIVE_KEY_T = 17;
 const NATIVE_COMMAND = 0x4000;
+
+// Pages that open things as soon as they load, with popup blocking turned off.
+const pageUrl = script =>
+  `data:text/html,<title>start</title><script>${encodeURIComponent(script)}</script>`;
+
+const clickBlankLink = target =>
+  `const a = document.createElement("a"); a.href = "${target}"; a.target = "_blank"; document.documentElement.append(a); a.click();`;
+
+function loadInLittle(win, page) {
+  win.gBrowser.selectedBrowser.fixupAndLoadURIString(page, {
+    triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+  });
+}
+
+function runCommand(win, id) {
+  win.document.getElementById(id).doCommand();
+}
+
+function resultsFor(win) {
+  return win.gURLBar.view.visibleResults.map(result => ({
+    provider: result.providerName,
+    command: result.payload.zenCommand,
+    url: result.payload.url,
+  }));
+}
+
+function pressEnter(win, options = {}) {
+  win.gURLBar.inputField.dispatchEvent(
+    new win.KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    })
+  );
+}
 
 function pressCommandO(win) {
   win.document.documentElement.dispatchEvent(
@@ -329,6 +369,191 @@ async function phaseOne(mods) {
     await IOUtils.writeJSON(resultPath("routed.json"), { space: routed.uuid, container: identity.userContextId });
   });
 
+  await scenario("palette opens", async () => {
+    const win = await openLittle(url("palette"));
+    const tabsBefore = urlsIn(main).length;
+    check("the address bar is editable", !win.gURLBar.readOnly);
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => win.gURLBar.view.isOpen, "palette opened");
+    check("command-T opens the palette", win.gURLBar.view.isOpen && win.gURLBar.focused, { open: win.gURLBar.view.isOpen, focused: win.gURLBar.focused });
+    check("command-T opens no tab", win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore);
+    check("the palette starts empty", win.gURLBar.value === "", win.gURLBar.value);
+
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => !win.gURLBar.view.isOpen, "palette closed");
+    check("command-T again closes the palette", !win.gURLBar.view.isOpen);
+    await wait(() => win.gURLBar.value.includes("example.com"), "address restored");
+    check("closing the palette restores the address", win.gURLBar.value.includes("example.com"), win.gURLBar.value);
+    win.close();
+    await wait(() => win.closed, "palette window closed");
+  });
+
+  await scenario("palette navigates in place", async () => {
+    const win = await openLittle(url("palette-nav"));
+    const tabsBefore = urlsIn(main).length;
+    const windowsBefore = browserWindows().length;
+    const history = win.gBrowser.selectedBrowser.browsingContext.sessionHistory;
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => win.gURLBar.view.isOpen, "palette opened for navigation");
+    await win.gURLBar.search(url("palette-target"));
+    await win.gURLBar.lastQueryContextPromise;
+    pressEnter(win);
+    await wait(() => win.gBrowser.currentURI.spec === url("palette-target"), "palette pick loaded");
+    check("a palette pick loads in the little window", win.gBrowser.currentURI.spec === url("palette-target"), win.gBrowser.currentURI.spec);
+    check("a palette pick opens no tab", win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore, urlsIn(win));
+    await wait(() => history.count === 2, "history grew");
+    check("a palette pick is a normal history step", history.count === 2, history.count);
+    await wait(() => !win.gURLBar.hasAttribute("zen-newtab") && win.gURLBar.value.includes("palette-target"), "address updated");
+    check("the address shows the new page", win.gURLBar.value.includes("palette-target"), win.gURLBar.value);
+
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => win.gURLBar.view.isOpen, "palette opened for modified pick");
+    await win.gURLBar.search(url("palette-new-tab"));
+    await win.gURLBar.lastQueryContextPromise;
+    pressEnter(win, { metaKey: true });
+    await wait(() => win.gBrowser.currentURI.spec === url("palette-new-tab"), "modified pick loaded");
+    check("command-Enter stays in the little window", win.gBrowser.currentURI.spec === url("palette-new-tab") && win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore, urlsIn(win));
+
+    runCommand(win, "cmd_newNavigatorTab");
+    await win.gURLBar.search(url("palette-new-window"));
+    await win.gURLBar.lastQueryContextPromise;
+    pressEnter(win, { shiftKey: true });
+    await wait(() => win.gBrowser.currentURI.spec === url("palette-new-window"), "shift-Enter pick loaded");
+    check("shift-Enter stays in the little window", win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore && browserWindows().length === windowsBefore, urlsIn(win));
+
+    const terms = "little zen navigation test";
+    const expected = mods.SearchService.defaultEngine.getSubmission(terms).uri.spec;
+    runCommand(win, "cmd_newNavigatorTab");
+    await win.gURLBar.search(terms);
+    await win.gURLBar.lastQueryContextPromise;
+    pressEnter(win);
+    await wait(() => win.gBrowser.currentURI.spec === expected, "search loaded locally");
+    check("a web search stays in the little window", win.gBrowser.currentURI.spec === expected && win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore, urlsIn(win));
+    win.close();
+    await wait(() => win.closed, "navigation window closed");
+  });
+
+  await scenario("palette contents", async () => {
+    const win = await openLittle(url("palette-actions"));
+    const search = async (target, text) => {
+      target.gURLBar.searchMode = { source: mods.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
+      await target.gURLBar.search(text);
+      await target.gURLBar.lastQueryContextPromise;
+      return resultsFor(target);
+    };
+    const commands = results => results.map(r => r.command).filter(Boolean);
+    const reload = commands(await search(win, "reload"));
+    check("useful actions stay in the palette", reload.includes("Browser:Reload"), reload);
+    await snapshot(win, resultPath("palette-actions.png"));
+    const pin = commands(await search(win, "pin tab"));
+    check("sidebar actions leave the palette", !pin.includes("cmd_zenTogglePinTab"), pin);
+    const space = (await search(win, "new space")).filter(r => r.provider === "ZenUrlbarProviderGlobalActions");
+    check("space actions leave the palette", space.length === 0, space);
+    win.gURLBar.handleRevert();
+    win.gURLBar.view.close();
+
+    const mainSpace = commands(await search(main, "new space"));
+    check("the main window keeps its space actions", mainSpace.includes("cmd_zenOpenWorkspaceCreation"), mainSpace);
+    main.gURLBar.handleRevert();
+    main.gURLBar.view.close();
+
+    const browser = win.gBrowser.selectedBrowser;
+    const idBefore = documentId(browser);
+    await search(win, "reload");
+    const index = win.gURLBar.view.visibleResults.findIndex(r => r.payload.zenCommand === "Browser:Reload");
+    if (index < 0) {
+      throw new Error("Reload command is missing from the rendered results");
+    }
+    win.gURLBar.view.selectedRowIndex = index;
+    pressEnter(win);
+    await wait(() => documentId(browser) !== idBefore, "reload action ran");
+    check("a palette action runs in the little window", documentId(browser) !== idBefore && browser.currentURI.spec === url("palette-actions"));
+    win.close();
+    await wait(() => win.closed, "actions window closed");
+  });
+
+  await scenario("links stay in the window", async () => {
+    const win = await openLittle(url("links"));
+    const tabsBefore = urlsIn(main).length;
+    const stayed = () => urlsIn(main).length === tabsBefore;
+
+    loadInLittle(win, pageUrl(clickBlankLink(url("blank-link"))));
+    await wait(() => win.gBrowser.currentURI.spec === url("blank-link"), "target=_blank in the window");
+    check("a target=_blank link opens a local page", win.gBrowser.currentURI.spec === url("blank-link") && win.gBrowser.tabs.length === 2, urlsIn(win));
+    check("a target=_blank link leaves the main window alone", stayed(), urlsIn(main));
+    win.BrowserCommands.closeTabOrWindow();
+    await wait(() => win.gBrowser.tabs.length === 1, "return to the previous page");
+    check("closing the linked page returns to its source", !win.closed && win.gBrowser.currentURI.spec.startsWith("data:"));
+
+    win.openLinkIn(url("background"), "tabshifted", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+    await wait(() => win.gBrowser.currentURI.spec === url("background"), "new tab request in place");
+    check("a new tab request loads in place", win.gBrowser.currentURI.spec === url("background") && win.gBrowser.tabs.length === 1 && stayed(), urlsIn(win));
+
+    check("the tab was already open in main", !!tabFor(main, url("turned-off")));
+    const selected = main.gBrowser.selectedTab;
+    win.switchToTabHavingURI(Services.io.newURI(url("turned-off")), true, {});
+    await wait(() => win.gBrowser.currentURI.spec === url("turned-off"), "switch to tab in place");
+    check("switch to tab loads in place", win.gBrowser.currentURI.spec === url("turned-off") && win.gBrowser.tabs.length === 1, urlsIn(win));
+    check("switch to tab leaves the main window alone", main.gBrowser.selectedTab === selected && stayed());
+
+    main.openTrustedLinkIn(url("normal-new-tab"), "tab");
+    await wait(() => tabFor(main, url("normal-new-tab")), "normal window opens a tab");
+    check("new tabs in the main window still work", !!tabFor(main, url("normal-new-tab")) && urlsIn(main).length === tabsBefore + 1);
+    main.gBrowser.removeTab(tabFor(main, url("normal-new-tab")));
+
+    const identity = ContextualIdentityService.create("Other", "fingerprint", "red");
+    win.openLinkIn(url("other-container"), "tab", {
+      triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+      userContextId: identity.userContextId,
+    });
+    await wait(() => win.gBrowser.currentURI.spec === url("other-container"), "other container in the little window");
+    check("a different container stays in the little window", win.gBrowser.tabs.length === 2 && win.gBrowser.selectedTab.userContextId === identity.userContextId && stayed(), urlsIn(win));
+
+    win.close();
+    await wait(() => win.closed, "links window closed");
+  });
+
+  await scenario("openers", async () => {
+    const win = await openLittle(url("opener"));
+    const tabsBefore = urlsIn(main).length;
+    const reply = `<script>opener.postMessage("hello","*");window.close();</script>`;
+    loadInLittle(win, pageUrl(`
+      addEventListener("message", e => { document.title = e.data; });
+      window.popup = window.open();
+      document.title = window.popup ? "opened" : "blocked";
+      window.popup.document.write(${JSON.stringify(reply).replaceAll("</", "<\\/")});
+    `));
+    const first = win.gBrowser.tabs[0].linkedBrowser;
+    await wait(() => first.contentTitle === "hello", "opened page reported back");
+    check("window.open keeps a live opener", first.contentTitle === "hello", first.contentTitle);
+    await wait(() => win.gBrowser.tabs.length === 1, "opened page closed itself");
+    check("a stacked page can close itself", win.gBrowser.tabs.length === 1 && !win.closed, urlsIn(win));
+    check("the opener page comes back", win.gBrowser.selectedBrowser === first);
+    check("window.open leaves the main window alone", urlsIn(main).length === tabsBefore, urlsIn(main));
+
+    loadInLittle(win, pageUrl(`window.open("${url("stacked")}");`));
+    await wait(() => win.gBrowser.tabs.length === 2 && win.gBrowser.currentURI.spec === url("stacked"), "stacked page");
+    check("a stacked page is selected", win.gBrowser.currentURI.spec === url("stacked"), urlsIn(win));
+    await wait(() => documentId(win.gBrowser.selectedBrowser) && win.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url("stacked"), "stacked page committed");
+    pressCommandO(win);
+    await wait(() => tabFor(main, url("stacked")), "stacked page promoted");
+    await wait(() => win.gBrowser.tabs.length === 1, "stacked page left the window");
+    check("promoting a stacked page leaves the window open", !!tabFor(main, url("stacked")) && !win.closed && win.gBrowser.tabs.length === 1);
+    check("that window stays scoped", littleWindows.has(win));
+    main.gBrowser.removeTab(tabFor(main, url("stacked")));
+
+    loadInLittle(win, pageUrl(`window.open("${url("real-popup")}", "_blank", "width=400,height=300");`));
+    const before = browserWindows().length;
+    await wait(() => browserWindows().some(w => w !== win && w !== main && w.gBrowser?.currentURI.spec === url("real-popup")), "real popup");
+    const real = browserWindows().find(w => w !== win && w !== main && w.gBrowser?.currentURI.spec === url("real-popup"));
+    check("a popup with features stays a popup", !!real && !real.toolbar.visible, before);
+    check("that popup isn't a little window", !littleWindows.has(real));
+    real.close();
+    await wait(() => real.closed, "real popup closed");
+    win.close();
+    await wait(() => win.closed, "opener window closed");
+  });
+
   await scenario("close", async () => {
     const tabsBefore = urlsIn(main).length;
     little.BrowserCommands.closeTabOrWindow();
@@ -344,6 +569,12 @@ async function phaseOne(mods) {
       check("a real second process reaches the little window", win.gBrowser.currentURI.spec === url("second-process"));
       check("little window takes focus", Services.focus.activeWindow === win, Services.focus.activeWindow?.location?.href);
       check("little window has the requested size", Math.abs(win.outerWidth - 900) < 30, win.outerWidth);
+      win.windowUtils.sendNativeKeyEvent(0, NATIVE_KEY_T, NATIVE_COMMAND, "t", "t");
+      await wait(() => win.gURLBar.view.isOpen && win.gURLBar.focused, "native command-T opened the palette");
+      check("a real command-T key press opens the palette", win.gURLBar.view.isOpen && win.gURLBar.focused && win.gBrowser.tabs.length === 1);
+      await snapshot(win, resultPath("palette.png"));
+      win.windowUtils.sendNativeKeyEvent(0, NATIVE_KEY_T, NATIVE_COMMAND, "t", "t");
+      await wait(() => !win.gURLBar.view.isOpen, "native command-T dismissed the palette");
       win.windowUtils.sendNativeKeyEvent(0, NATIVE_KEY_O, NATIVE_COMMAND, "o", "o");
       await wait(() => win.closed, "real command-O closed the little window");
       check("a real command-O key press promotes", !!tabFor(main, url("second-process")), urlsIn(main));
@@ -391,6 +622,7 @@ async function phaseTwo(mods) {
     await wait(() => opened && tabFor(opened, url("no-main")), "new main window has the tab");
     check("promoting with no main window opens one", !!opened && !!tabFor(opened, url("no-main")));
     check("that promote doesn't reload", documentId(tabFor(opened, url("no-main"))?.linkedBrowser) === idBefore);
+    await wait(() => littleWindows.size === 0, "little window forgotten");
     check("every little window is accounted for", littleWindows.size === 0, littleWindows.size);
   });
 }

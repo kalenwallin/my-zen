@@ -1,6 +1,6 @@
 # Little Zen
 
-Little Arc-style windows for [Zen Browser](https://github.com/zen-browser/desktop). Links from other apps open in a small one-tab window that you can close without touching your main window, or promote into a normal tab.
+Little Arc-style windows for [Zen Browser](https://github.com/zen-browser/desktop). Links from other apps open in a small window that you can navigate and close without touching your main window, or promote into a normal tab.
 
 It runs as a chrome script in your Zen profile, so it doesn't need a Zen rebuild, and Zen's updater leaves it alone.
 
@@ -29,8 +29,13 @@ To turn it off without uninstalling, set `littlezen.enabled` to `false` in `abou
 
 ## Use
 
-- **Close:** ⌘W closes the little window and leaves your main window alone.
+- **Navigate:** ⌘T opens Zen's floating command palette. URLs and searches load in the little window, including modified picks such as ⌘Enter and Shift+Enter. ⌘T again dismisses the palette.
+- **Close:** ⌘W closes the current page. If a link opened a page on top of another, this returns to the page underneath; closing the last page closes the little window.
 - **Promote:** ⌘O or the button next to the address bar moves the page into a normal tab without reloading it.
+
+Links requesting a new tab stay in the little window. Pages that need a fresh browser, such as `target="_blank"` links and `window.open()`, open a local page on top of the current one. An explicit change of container also gets a local page so its login context is preserved. A site can still open a separate popup with window features, for example a sign-in dialog.
+
+The palette keeps page actions such as reload, find, print, and copy URL. Actions for the main window's sidebar, spaces, and settings are excluded. Choosing a “Switch to Tab” result loads that URL locally.
 
 The little window uses the same container a normal tab would, so you stay signed in. If your external links route to a space, a promoted tab lands in that space. Otherwise it joins the active space.
 
@@ -51,7 +56,7 @@ A little window doesn't come back after a restart or a crash.
 
 This runs your installed Zen in headless mode with a throwaway profile, loads a few `example.com` pages, and prints a pass or fail for each check. It exits non-zero if anything fails, so it's how to check whether a Zen update broke Little Zen. The run ends with a deliberate crash of that throwaway Zen. Results and a rendered image of the window go to `test/results/`.
 
-`LITTLE_ZEN_VISIBLE=1 ./test/run.sh` also checks focus, a link handed over by a second process, and a native ⌘O key press. It shows real windows for about two minutes.
+`LITTLE_ZEN_VISIBLE=1 ./test/run.sh` also checks focus, a link handed over by a second process, and native keyboard shortcuts. It shows real windows for about two minutes.
 
 ## How it works
 
@@ -63,11 +68,12 @@ A few details matter:
 - **Opener:** don't pass `openerWindow` to `BrowserWindowTracker.openWindow`. Zen would start the window in the opener's container, and when the routed space's container differs, the page opens in a second tab beside a blank first one.
 - **Promote:** flush the tab with `TabStateFlusher` before `adoptTab`. A tab promoted right after loading otherwise has no session history and is lost on restart.
 - **Tabs in tests:** `gBrowser.tabs` only lists the active space. Use `gZenWorkspaces.allStoredTabs` to see the rest.
+- **Palette:** popup windows normally have a read-only URL bar. Making it editable reconnects its event listeners, so Zen's normal ⌘T command works. Query filtering hides main-window actions only for little windows.
+- **Navigation:** a customized `BrowserDOMWindow` keeps content-created pages local and preserves their opener. A scoped `URILoadingHelper.openLinkIn` wrapper keeps URL-bar and browser-chrome requests local while normal windows retain their own behavior.
 
 ## Known gaps
 
 - It hasn't been tried with a real click from another app. macOS delivers those through Apple Events, and a running Zen on the real profile would receive them, so the test uses a second process instead. Both go through `handURIToExistingBrowser`.
 - Dragging and resizing the window are untested.
-- The address bar in the little window is read-only.
 - The script relies on Zen internals. If Zen changes what it does with the stub, a link could get lost instead of falling back, so run the test after Zen updates.
 - A fresh Zen install will probably remove fx-autoconfig's two files from the app, so they'd need restoring.
