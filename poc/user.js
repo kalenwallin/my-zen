@@ -1,0 +1,11 @@
+user_pref("zen.welcome-screen.seen", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.page", 3);
+user_pref("browser.warnOnQuit", false);
+user_pref("browser.sessionstore.interval", 1000);
+user_pref("app.update.timerFirstInterval", 2000000000);
+user_pref("app.update.staging.enabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("userChromeJS.enabled", true);
+user_pref("userChromeJS.firstRunShown", true);
