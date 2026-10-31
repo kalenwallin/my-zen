@@ -137,11 +137,13 @@ async function phaseOne(main) {
     await IOUtils.writeJSON(path("palette-failure.json"), { value: input.value, readOnly: third.gURLBar.readOnly, focused: third.gURLBar.focused, zenNewTab: third.gURLBar.hasAttribute("zen-newtab"), visible: third.gURLBar.view.visibleResults.map(result => ({ id: result.commandId, title: result.payload.prettyName, url: result.payload.url })), wrapper: third.gURLBar.view.onQueryResults.toString().includes("getDeferredTabs") });
     throw error;
   }
+  await third.gURLBar.lastQueryContextPromise;
   const result = third.gURLBar.view.visibleResults.find(result => result.commandId === `littlezen:deferred-tab:${ids[3][2]}`);
   check("Cmd+T can find a tab in an unopened space", !!result, { deferred: getDeferredTabs(third).map(tab => ({ id: tab.zenSyncId, url: tab.entries?.[(tab.index || 1) - 1]?.url })), visible: third.gURLBar.view.visibleResults.map(result => ({ id: result.commandId, title: result.payload.prettyName, url: result.payload.url })), query: third.gURLBar.value });
   check("searching does not create unopened tab rows", !third.document.getElementById(ids[3][2]));
-  await result.payload.zenCommand();
-  third.gURLBar.view.close();
+  check("an unopened-space tab ranks above a new-page search", third.gURLBar.view.visibleResults[0]?.commandId === result.commandId);
+  for (const type of ["keydown", "keyup"]) input.dispatchEvent(new third.KeyboardEvent(type, { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+  await wait(() => third.gBrowser.selectedTab.id === ids[3][2] && !third.gURLBar.hasAttribute("zen-newtab"), "typed Enter restored deferred tab");
   check("Cmd+T restores and selects the deferred tab locally", third.gBrowser.selectedTab.id === ids[3][2] && third.gZenWorkspaces.activeWorkspace === spaces[3]);
   third.close(); await wait(() => third.closed, "third window closed");
 

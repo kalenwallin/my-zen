@@ -681,6 +681,83 @@ async function phaseOne(mods) {
     }
   });
 
+  await scenario("matching tabs outrank new pages", async () => {
+    const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+    const verify = async (win, label) => {
+      const term = `lzrankcrown${label}`;
+      const completion = `https://${term}.invalid/`;
+      const newPage = url(`${term}-newpage`);
+      await PlacesUtils.history.insertMany([completion, newPage].map(link => ({
+        url: link, title: `${term} history`,
+        visits: [{ transition: PlacesUtils.history.TRANSITIONS.TYPED }],
+      })));
+      const restore = win.gBrowser.selectedTab;
+      const target = win.gBrowser.addTrustedTab(url(term));
+      const current = win.gBrowser.addTrustedTab(url(`${label}-ranking-current`));
+      let opened;
+      const search = async () => {
+        await wait(() => !win.gURLBar._gotTabSelect, `${label} ranking tab-switch focus settled`);
+        runCommand(win, "cmd_newNavigatorTab");
+        await wait(() => win.gURLBar.view.isOpen, `${label} ranking palette opened`);
+        for (const char of term) typeCharacter(win, char);
+        await win.gURLBar.lastQueryContextPromise;
+      };
+      try {
+        win.gBrowser.selectedTab = target;
+        await wait(() => target.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(term), `${label} ranked tab loaded`);
+        const originalDocument = documentId(target.linkedBrowser);
+        win.gBrowser.selectedTab = current;
+        await wait(() => current.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-ranking-current`), `${label} ranking current page loaded`);
+        await search();
+        const results = win.gURLBar.view.visibleResults;
+        await IOUtils.writeJSON(resultPath(`ranked-${label}.json`), results.map(r => ({ type: r.type, provider: r.providerName, heuristic: r.heuristic, url: r.payload.url })));
+        check(`${label}: matching tab ranks above the native new-page heuristic`, results[0]?.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH && results[0].payload.url === url(term) && results.slice(1).some(r => r.heuristic));
+        check(`${label}: a matching tab outranks the site's URL completion`, results.some(r => r.type === mods.UrlbarShared.RESULT_TYPE.URL && r.payload.url === completion) && results[0].payload.url !== completion);
+        check(`${label}: ranking preserves editable typed text`, win.gURLBar.focused && win.gURLBar.value === term && win.gURLBar.view.selectedRowIndex === -1);
+        await snapshot(win, resultPath(`ranked-${label}.png`));
+        win.gURLBar.searchMode = { engineName: mods.SearchService.defaultEngine.name };
+        await win.gURLBar.search(term);
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: an explicit search-engine mode keeps its search first`, win.gURLBar.view.visibleResults[0]?.type === mods.UrlbarShared.RESULT_TYPE.SEARCH);
+        win.gURLBar.searchMode = null;
+        await win.gURLBar.search(term);
+        await win.gURLBar.lastQueryContextPromise;
+        const count = win.gBrowser.tabs.length;
+        pressEnter(win);
+        await wait(() => win.gBrowser.selectedTab === target && !win.gURLBar.hasAttribute("zen-newtab"), `${label} Enter switched to ranked tab`);
+        check(`${label}: typed Enter reuses the existing tab without a reload`, win.gBrowser.selectedTab === target && documentId(target.linkedBrowser) === originalDocument && win.gBrowser.tabs.length === count);
+
+        win.gBrowser.selectedTab = current;
+        await search();
+        const index = win.gURLBar.view.visibleResults.findIndex(r => r.type === mods.UrlbarShared.RESULT_TYPE.URL && r.payload.url === newPage);
+        check(`${label}: new-page results remain available`, index > 0);
+        if (index > 0) {
+          win.gURLBar.inputField.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
+          win.gURLBar.view.selectedRowIndex = index;
+          pressEnter(win);
+          await wait(() => win.gBrowser.currentURI.spec === newPage, `${label} explicit new-page choice opened`);
+          opened = win.gBrowser.selectedTab;
+          check(`${label}: choosing a different result overrides the preferred tab`, win.gBrowser.currentURI.spec === newPage && win.gBrowser.selectedTab !== target);
+        }
+      } finally {
+        win.gURLBar._zenHandleUrlbarClose?.();
+        win.gURLBar.searchMode = null;
+        win.gBrowser.selectedTab = restore;
+        for (const tab of new Set([target, current, opened])) if (tab && tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
+      }
+    };
+    await verify(main, "main");
+    const little = await openLittle(url("ranking-local"));
+    const mainTabs = urlsIn(main);
+    try {
+      await verify(little, "little");
+      check("ranked tab navigation stays in the little window", JSON.stringify(urlsIn(main)) === JSON.stringify(mainTabs));
+    } finally {
+      little.close();
+      await wait(() => little.closed, "ranking little window closed");
+    }
+  });
+
   await scenario("compact palette toolbar", async () => {
     const compact = main.gZenCompactModeManager.preference;
     const originalTab = main.gBrowser.selectedTab;

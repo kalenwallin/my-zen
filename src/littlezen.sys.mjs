@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.4
+// @version     0.6.6
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -179,6 +179,8 @@ function setUpPalette(win) {
   const valid = tab =>
     tab && !tab.closing && tabs().includes(tab) &&
     !tab.hasAttribute("zen-empty-tab");
+  const isTabSwitch = result => result?.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
+    result?.commandId?.startsWith("littlezen:deferred-tab:");
   const remember = () => {
     const tab = gBrowser.selectedTab;
     if (valid(tab)) {
@@ -256,13 +258,19 @@ function setUpPalette(win) {
 
   const controller = bar.parentController;
   // Use the native row, picker, modifiers and telemetry. Only resolve this
-  // row's switch to the exact local tab, including duplicate-URL pages.
-  // Little windows normally resolve a Switch to Tab URL by loading it locally.
+  // row's switch to the exact local tab, including duplicate-URL pages. Also
+  // reuse an existing little-window page when an ordinary tab result matches.
   let pickedPreviousTab = null;
   const pickResult = bar.pickResult;
   bar.pickResult = function (options) {
     const previous = pickedPreviousTab;
-    pickedPreviousTab = previousTabTargets.get(options.result) ?? null;
+    const result = options.result;
+    pickedPreviousTab = previousTabTargets.get(result) ?? (
+      littleWindows.has(win) && result.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH
+        ? tabs().find(tab => valid(tab) && tab.linkedBrowser.currentURI.spec === result.payload.url &&
+          (tab.userContextId ?? 0) === (result.payload.userContext?.id ?? 0) &&
+          (tab.group?.id ?? "") === (result.payload.tabGroup ?? "")) : null
+    );
     try { return pickResult.call(this, options); }
     finally { pickedPreviousTab = previous; }
   };
@@ -276,7 +284,7 @@ function setUpPalette(win) {
         gBrowser.selectedTab = tab;
         tab.linkedBrowser.focus();
       }
-    }).catch(e => console.error("[LittleZen] Previous tab:", e));
+    }).catch(e => console.error("[LittleZen] Switch to Tab:", e));
   };
   const startQuery = controller.startQuery;
   controller.startQuery = function (queryContext) {
@@ -295,10 +303,23 @@ function setUpPalette(win) {
       // tab-switch picking checks this even while we keep the draft empty.
       bar.valueIsTyped = false;
     }
-    if (state.mode === "input" && view.selectedRowIndex >= 0) {
-      view.selectedRowIndex = -1;
+    if (state.mode === "input") {
+      if (view.selectedRowIndex >= 0) view.selectedRowIndex = -1;
       bar.inputField.value = state.draft;
     }
+  };
+  const handleNavigation = bar.handleNavigation;
+  bar.handleNavigation = function (options) {
+    const state = currentSession();
+    // Enter uses the promoted tab while the input keeps its editable draft.
+    // Explicit selections, search modes and IME commits use the native path.
+    if (state?.mode === "input" && view.isOpen && view.selectedRowIndex === -1 &&
+        !this.searchMode && !this.isComposing && !options.oneOffParams &&
+        view.queryContext?.searchString === state.draft && this.value === state.draft &&
+        isTabSwitch(view.visibleResults[0])) {
+      return this.pickElement(view.getFirstSelectableElement(), options.event);
+    }
+    return handleNavigation.call(this, options);
   };
   const showResults = view.onQueryResults;
   view.onQueryResults = function (context) {
@@ -339,6 +360,14 @@ function setUpPalette(win) {
         return result;
       });
       context.results = [...deferred, ...context.results].slice(0, context.maxResults);
+    }
+    if (state && query && !context.searchMode) {
+      // Keep Zen's order within each group, favoring existing tabs over new
+      // navigations, history completions and search suggestions.
+      context.results = [
+        ...context.results.filter(isTabSwitch),
+        ...context.results.filter(result => !isTabSwitch(result)),
+      ];
     }
     if (!context.searchString && !state?.draft) {
       const pinned = [];
@@ -406,6 +435,9 @@ function setUpPalette(win) {
 
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
+    :root[zen-compact-mode="true"] .titlebar-buttonbox-container {
+      padding-left: 8px !important;
+    }
     :root[little-zen-compact-palette] #zen-appcontent-navbar-wrapper {
       height: var(--little-zen-palette-toolbar-height, var(--zen-element-separation, 0px)) !important;
       min-height: 0 !important;
