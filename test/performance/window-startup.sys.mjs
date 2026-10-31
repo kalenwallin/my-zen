@@ -79,6 +79,7 @@ async function benchmark(main) {
         const tab = main.gBrowser.addTrustedTab(`data:text/html,<title>Benchmark ${index}</title>`, {
           inBackground: true, createLazyBrowser: true, skipAnimation: true,
         });
+        tab.setAttribute("zen-workspace-id", main.gZenWorkspaces.activeWorkspace);
         main.gBrowser.pinTab(tab);
         if (index % 25 === 0) await sleep(0);
       }
@@ -89,6 +90,9 @@ async function benchmark(main) {
         const paired = Services.env.get("LITTLE_ZEN_BENCHMARK_PAIRED") === "1";
         // ABBA ordering reduces drift from warmup, load and thermal changes.
         if (paired) Services.prefs.setBoolPref("littlezen.window-performance.enabled", [1, 2].includes(sample % 4));
+        if (Services.env.get("LITTLE_ZEN_BENCHMARK_PAIRED_SPACES") === "1") {
+          Services.prefs.setBoolPref("littlezen.spaces.restore-on-demand", [1, 2].includes(sample % 4));
+        }
         const profileMode = Services.env.get("LITTLE_ZEN_BENCHMARK_PROFILE");
         const profile = profileMode === "all" || (profileMode === "1" && sample === 0);
         if (profile) Services.profiler.StartProfiler(1000000, 1, ["js", "stackwalk"], ["GeckoMain"]);
@@ -104,19 +108,29 @@ async function benchmark(main) {
         record.ready = Date.now() - record.started;
         record.restoredPins = win.gZenWorkspaces.allStoredTabs.filter(tab => tab.pinned).length;
         record.restoredSpaces = win.gZenWorkspaces.getWorkspaces().length;
+        const { getDeferredTabs, installed } = Services.env.get("LITTLE_ZEN_BENCHMARK_SCRIPT") === "1"
+          ? ChromeUtils.importESModule("chrome://userscripts/content/littlezen-spaces.sys.mjs")
+          : { getDeferredTabs: () => [] };
+        record.deferredPins = getDeferredTabs(win).filter(tab => tab.pinned).length;
+        record.deferralInstalled = installed;
+        record.lazySpaces = !!installed && Services.prefs.getBoolPref("littlezen.spaces.restore-on-demand", true);
+        record.savedPins = SessionStore.getWindowState(win).windows[0].tabs.filter(tab => tab.pinned).length;
         record.loadedPins = win.gZenWorkspaces.allStoredTabs.filter(tab => tab.pinned && tab.linkedPanel).length;
         record.lazyPinned = Services.prefs.getBoolPref("browser.sessionstore.restore_pinned_tabs_on_demand", false);
         record.unsynced = win.document.documentElement.hasAttribute("zen-unsynced-window");
         record.cacheActive = Object.hasOwn(win.customElements.get("zen-workspace").prototype, "querySelector");
-        if (record.restoredPins !== count || record.restoredSpaces !== spaces.length || record.unsynced) {
+        if (record.restoredPins + record.deferredPins !== count || record.savedPins !== count || record.restoredSpaces !== spaces.length || record.unsynced) {
           throw new Error("New window did not preserve the synced pins and spaces");
         }
+        if (record.lazySpaces && record.restoredPins !== Math.min(count, perSpace)) throw new Error("Other spaces' tab rows were not deferred");
         if (profile) {
           await IOUtils.writeJSON(PathUtils.join(output, `profile-${count}-${sample}.json`), await Services.profiler.getProfileDataAsync());
           Services.profiler.StopProfiler();
         }
         if (count && sample >= samples - 2) {
           const title = `Benchmark ${count - 1}`;
+          const deferred = getDeferredTabs(win).find(tab => decodeURIComponent(tab.entries?.[(tab.index || 1) - 1]?.url ?? "").includes(`<title>${title}</title>`));
+          if (deferred) await win.gZenWorkspaces.changeWorkspaceWithID(deferred.zenWorkspace);
           const tab = win.gZenWorkspaces.allStoredTabs.find(tab => {
             if (!tab.pinned) return false;
             const state = JSON.parse(SessionStore.getTabState(tab));

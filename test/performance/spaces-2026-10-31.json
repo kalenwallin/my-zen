@@ -1,0 +1,113 @@
+{
+  "date": "2026-10-31",
+  "zenVersion": "1.24b",
+  "zenBuild": "20261029123729",
+  "littleZenVersion": "0.6.0",
+  "fixture": {
+    "pinnedTabs": 551,
+    "spaces": 19,
+    "activeSpacePins": 29,
+    "explicitWorkspaceIds": true
+  },
+  "setup": "Visible isolated profile; all source modules and sidebar lookup optimization enabled in both conditions; deferred-space preference off/on/on/off; default pinned-page loading; no user extensions or styles",
+  "conditions": {
+    "allSpaces": {
+      "samples": 8,
+      "firstPaintMedianMs": 501.5,
+      "readyMedianMs": 638.5,
+      "createdPinRows": 551,
+      "deferredPins": 0,
+      "savedPins": 551,
+      "deferredPinSelectionPassed": true,
+      "timings": [
+        {
+          "firstPaintMs": 572,
+          "readyMs": 677
+        },
+        {
+          "firstPaintMs": 478,
+          "readyMs": 627
+        },
+        {
+          "firstPaintMs": 494,
+          "readyMs": 634
+        },
+        {
+          "firstPaintMs": 509,
+          "readyMs": 664
+        },
+        {
+          "firstPaintMs": 472,
+          "readyMs": 610
+        },
+        {
+          "firstPaintMs": 469,
+          "readyMs": 614
+        },
+        {
+          "firstPaintMs": 545,
+          "readyMs": 707
+        },
+        {
+          "firstPaintMs": 537,
+          "readyMs": 643
+        }
+      ]
+    },
+    "currentSpace": {
+      "samples": 8,
+      "firstPaintMedianMs": 235.5,
+      "readyMedianMs": 291.5,
+      "createdPinRows": 29,
+      "deferredPins": 522,
+      "savedPins": 551,
+      "deferredPinSelectionPassed": true,
+      "timings": [
+        {
+          "firstPaintMs": 244,
+          "readyMs": 308
+        },
+        {
+          "firstPaintMs": 221,
+          "readyMs": 279
+        },
+        {
+          "firstPaintMs": 236,
+          "readyMs": 292
+        },
+        {
+          "firstPaintMs": 242,
+          "readyMs": 291
+        },
+        {
+          "firstPaintMs": 235,
+          "readyMs": 290
+        },
+        {
+          "firstPaintMs": 233,
+          "readyMs": 298
+        },
+        {
+          "firstPaintMs": 225,
+          "readyMs": 288
+        },
+        {
+          "firstPaintMs": 241,
+          "readyMs": 292
+        }
+      ]
+    }
+  },
+  "reductionPercent": {
+    "firstPaintMedianMs": 53.0,
+    "readyMedianMs": 54.3
+  },
+  "validation": {
+    "automatedChecksPassed": 170,
+    "automatedChecksFailed": 0,
+    "spaceChecks": 51,
+    "existingChecks": 119,
+    "phaseCount": 10,
+    "visibleKeyboardChecks": "Not rerun; prior macOS focus limitations remain."
+  }
+}

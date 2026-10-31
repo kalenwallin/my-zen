@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.5.0
+// @version     0.6.0
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import "./littlezen-performance.sys.mjs";
+import { getDeferredTabs, restoreSpace } from "./littlezen-spaces.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -266,8 +267,41 @@ function setUpPalette(win) {
   view.onQueryResults = function (context) {
     const state = currentSession();
     context.results = context.results.filter(
-      result => result.commandId !== PREVIOUS_TAB_COMMAND
+      result => result.commandId !== PREVIOUS_TAB_COMMAND && !result.commandId?.startsWith("littlezen:deferred-tab:")
     );
+    const query = context.searchString.trim().toLocaleLowerCase();
+    if (query && !littleWindows.has(win)) {
+      const deferred = getDeferredTabs(win).filter(tab => {
+        const entry = tab.entries?.[(tab.index || 1) - 1];
+        return !tab.zenIsEmpty && entry && [tab.zenStaticLabel, entry.title, entry.url]
+          .some(value => value?.toLocaleLowerCase().includes(query));
+      }).slice(0, 5).map(tab => {
+        const entry = tab.entries[(tab.index || 1) - 1];
+        const result = new lazy.UrlbarResult({
+          type: lazy.UrlbarShared.RESULT_TYPE.DYNAMIC,
+          source: lazy.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS,
+          payload: {
+            title: "Switch to Tab", suggestion: "Switch to Tab",
+            prettyName: tab.zenStaticLabel || entry.title || entry.url,
+            dynamicType: "zen-actions", zenAction: true,
+            icon: tab.image || "chrome://global/skin/icons/defaultFavicon.svg",
+            query: "", shortcutContent: "",
+            zenCommand: () => {
+              restoreSpace(win, tab.zenWorkspace);
+              const target = win.document.getElementById(tab.zenSyncId);
+              return win.gZenWorkspaces.switchTabIfNeeded(target);
+            },
+          },
+        });
+        result.providerName = "ZenUrlbarProviderGlobalActions";
+        result.commandId = `littlezen:deferred-tab:${tab.zenSyncId}`;
+        const provider = lazy.ProvidersManager.getInstanceForSap("urlbar").getProvider(result.providerName);
+        result.payload.viewTemplate = provider.getViewTemplate(result);
+        result.payload.viewUpdate = provider.getViewUpdate(result);
+        return result;
+      });
+      context.results = [...deferred, ...context.results].slice(0, context.maxResults);
+    }
     if (state?.result && valid(state.tab)) {
       context.results = [state.result, ...context.results].slice(0, context.maxResults);
     }
@@ -277,7 +311,8 @@ function setUpPalette(win) {
   };
   const finishQuery = view.onQueryFinished;
   view.onQueryFinished = function (context) {
-    if (currentSession()?.result && !context.results.length) this.onQueryResults(context);
+    if (!context.results.length && (currentSession()?.result ||
+        (context.searchString && getDeferredTabs(win).length))) this.onQueryResults(context);
     const result = finishQuery.call(this, context);
     syncSelection();
     return result;

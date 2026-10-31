@@ -58,7 +58,15 @@ A little window doesn't come back after a restart or a crash.
 
 ## Window startup
 
-Little Zen also speeds up a repeated sidebar lookup in Zen's native Cmd+N startup. New windows keep their synced pinned tabs and spaces. This helps large sidebars, though Zen still has to create every tab row.
+Cmd+N creates tabs for the current space and Essentials immediately. Other spaces stay visible in the sidebar; their tabs are created when you first visit them. Cmd+T can find and switch to a tab in an unopened space. Once created, a space's tabs remain available for that window's lifetime.
+
+Tab changes from another window can also create the affected space when Zen needs its tab objects to apply the change. Closing a window that owns a live page can create that space in a remaining window so the page keeps running. Deferred tabs retain their full session data, including history, containers, folders and split layouts, and survive restart or crash recovery. Session files contain all tabs, so removing the helper restores them normally.
+
+Extensions see a new window's tabs once their space has been created; page extensions run normally on those tabs.
+
+Set `littlezen.spaces.restore-on-demand` to `false` in `about:config` to create all spaces' tabs in future windows. Restarting with it disabled restores all tabs in existing windows too.
+
+Little Zen also speeds up a repeated sidebar lookup in Zen's native startup.
 
 Set `littlezen.window-performance.enabled` to `false` in `about:config` to disable this optimization for windows opened afterward. See [the isolated startup benchmark](test/performance/README.md) for measurements and reproduction instructions.
 
@@ -71,6 +79,8 @@ Set `littlezen.window-performance.enabled` to `false` in `about:config` to disab
 This runs your installed Zen in headless mode with a throwaway profile, loads a few `example.com` pages and a temporary fixture extension, and prints a pass or fail for each check. It exits non-zero if anything fails, so it's how to check whether a Zen update broke Little Zen. The run ends with a deliberate crash of that throwaway Zen. Results and rendered images go to `test/results/`.
 
 `LITTLE_ZEN_VISIBLE=1 ./test/run.sh` also checks focus, a link handed over by a second process, native keyboard shortcuts, and extension popups opened from the menu and palette. It shows real windows for about two minutes.
+
+`zsh test/spaces/run.sh` checks deferred space creation, Cmd+T, cross-window edits, nested folders, split layouts, containers, session history, closing the original window, restart/crash recovery, disabling the feature, and removing/reinstalling the helper. It uses six launches of a separate throwaway profile with local synthetic pages.
 
 ## How it works
 
