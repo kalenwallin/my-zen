@@ -118,6 +118,28 @@ async function phaseOne(main) {
   await wait(() => third.gURLBar.view.isOpen, "palette opened before search");
   check("new-window palette input is editable", !third.gURLBar.readOnly);
   const { UrlbarShared } = ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs");
+  const isTabSwitch = result => result.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH || result.commandId?.startsWith("littlezen:deferred-tab:");
+  const maxResultsPref = "browser.urlbar.maxRichResults";
+  const hadMaxResults = Services.prefs.prefHasUserValue(maxResultsPref);
+  const oldMaxResults = Services.prefs.getIntPref(maxResultsPref);
+  try {
+    Services.prefs.setIntPref(maxResultsPref, 3);
+    await third.gURLBar.search("space-");
+    await third.gURLBar.lastQueryContextPromise;
+    const limited = third.gURLBar.view.visibleResults;
+    await IOUtils.writeJSON(path("single-deferred-match.json"), limited.map(r => ({ id: r.commandId, type: r.type, heuristic: r.heuristic, url: r.payload.url })));
+    check("many deferred and native matches leave only one Switch to Tab row", limited.filter(isTabSwitch).length === 1, limited.map(r => r.commandId));
+    check("deferred matches cannot push the fresh-page heuristic out of a short list", limited[0]?.commandId?.startsWith("littlezen:deferred-tab:") && limited[1]?.heuristic && limited.length <= 3);
+    check("limiting results leaves unopened spaces deferred", !third.document.getElementById(ids[3][0]));
+    third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.TABS };
+    await third.gURLBar.search("space-");
+    await third.gURLBar.lastQueryContextPromise;
+    check("explicit tab search keeps multiple unopened-space matches", third.gURLBar.view.visibleResults.filter(isTabSwitch).length > 1);
+  } finally {
+    third.gURLBar.searchMode = null;
+    if (hadMaxResults) Services.prefs.setIntPref(maxResultsPref, oldMaxResults);
+    else Services.prefs.clearUserPref(maxResultsPref);
+  }
   third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
   await third.gURLBar.search("zzzz-no-matching-action-zzzz");
   await third.gURLBar.lastQueryContextPromise;

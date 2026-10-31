@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.6
+// @version     0.6.7
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -359,7 +359,7 @@ function setUpPalette(win) {
         result.payload.viewUpdate = provider.getViewUpdate(result);
         return result;
       });
-      context.results = [...deferred, ...context.results].slice(0, context.maxResults);
+      context.results = [...deferred, ...context.results];
     }
     if (state && query && !context.searchMode) {
       // Keep Zen's order within each group, favoring existing tabs over new
@@ -385,8 +385,16 @@ function setUpPalette(win) {
           (result.payload.tabGroup ?? "") !== (previous.tabGroup ?? "")
         );
       }
-      context.results = [...pinned, ...context.results].slice(0, context.maxResults);
+      context.results = [...pinned, ...context.results];
     }
+    if (state && !context.searchMode) {
+      // Keep only the first tab match, including the pinned previous tab and
+      // unopened-space tabs. Do this before capping the combined list so a
+      // fresh-page result cannot be displaced by deferred tab matches.
+      const tabMatch = context.results.find(isTabSwitch);
+      context.results = context.results.filter(result => !isTabSwitch(result) || result === tabMatch);
+    }
+    context.results = context.results.slice(0, context.maxResults);
     // The native view expects at least one result. Let onQueryFinished clear
     // the old rows when typing leaves no matches after removing our pinned row.
     if (!context.results.length) return undefined;

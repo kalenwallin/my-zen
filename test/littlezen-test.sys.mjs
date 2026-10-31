@@ -462,6 +462,7 @@ async function phaseOne(mods) {
           firstPresent: win.gBrowser.tabs.includes(first), secondPresent: win.gBrowser.tabs.includes(second),
         });
         check(`${label}: previous tab is first and selected`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0);
+        check(`${label}: the pinned previous tab is the only tab-switch result`, win.gURLBar.view.visibleResults.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length === 1);
         check(`${label}: selection keeps the input empty`, win.gURLBar.value === "", win.gURLBar.value);
         const result = win.gURLBar.view.visibleResults[0];
         const row = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === result);
@@ -608,6 +609,7 @@ async function phaseOne(mods) {
         const result = win.gURLBar.view.visibleResults[0];
         const clipboardRow = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === result);
         check(`${label}: clipboard link is first and previous tab is second`, pinned()[0]?.commandId === "littlezen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "littlezen:previous-tab");
+        check(`${label}: clipboard results leave only one tab-switch row`, win.gURLBar.view.visibleResults.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length === 1);
         check(`${label}: clipboard row is selected with an empty input`, win.gURLBar.view.selectedRowIndex === 0 && win.gURLBar.value === "");
         check(`${label}: clipboard uses Zen's native URL row`, result.type === mods.UrlbarShared.RESULT_TYPE.URL && result.providerName === "UrlbarProviderClipboard" && result.payload.url === copied && result.payload.icon.endsWith("clipboard.svg"));
         check(`${label}: native clipboard row shows its destination and action`, clipboardRow?.getAttribute("type") === "clipboard" && clipboardRow.querySelector(".urlbarView-title")?.textContent === copied && !!clipboardRow.querySelector(".urlbarView-action"));
@@ -694,6 +696,8 @@ async function phaseOne(mods) {
       const restore = win.gBrowser.selectedTab;
       const target = win.gBrowser.addTrustedTab(url(term));
       const current = win.gBrowser.addTrustedTab(url(`${label}-ranking-current`));
+      const extraTabs = [];
+      let fresh;
       let opened;
       const search = async () => {
         await wait(() => !win.gURLBar._gotTabSelect, `${label} ranking tab-switch focus settled`);
@@ -727,6 +731,34 @@ async function phaseOne(mods) {
         await wait(() => win.gBrowser.selectedTab === target && !win.gURLBar.hasAttribute("zen-newtab"), `${label} Enter switched to ranked tab`);
         check(`${label}: typed Enter reuses the existing tab without a reload`, win.gBrowser.selectedTab === target && documentId(target.linkedBrowser) === originalDocument && win.gBrowser.tabs.length === count);
 
+        // More matching tabs than fit in Zen's palette must still leave the
+        // exact address available as a fresh-page choice.
+        for (let i = 0; i < 6; i++) extraTabs.push(win.gBrowser.addTrustedTab(url(`${term}-match-${i}`), { inBackground: true }));
+        await wait(() => extraTabs.every(tab => tab.linkedBrowser.currentURI.spec.includes(`${term}-match-`)), `${label} extra matching tabs loaded`);
+        win.gBrowser.selectedTab = current;
+        await search();
+        win.gURLBar.searchMode = { source: mods.UrlbarShared.RESULT_SOURCE.TABS };
+        await win.gURLBar.search(term);
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: explicit tab search still shows multiple matching tabs`, win.gURLBar.view.visibleResults.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length > 1);
+        win.gURLBar.searchMode = null;
+        await win.gURLBar.search(url(term));
+        await win.gURLBar.lastQueryContextPromise;
+        const limited = win.gURLBar.view.visibleResults;
+        check(`${label}: many matching tabs produce only one Switch to Tab row`, limited.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length === 1);
+        const freshIndex = limited.findIndex(r => r.heuristic && r.type === mods.UrlbarShared.RESULT_TYPE.URL && r.payload.url === url(term));
+        check(`${label}: the exact address remains the second result for a fresh page`, freshIndex === 1, limited.map(r => ({ type: r.type, heuristic: r.heuristic, url: r.payload.url })));
+        await snapshot(win, resultPath(`single-tab-match-${label}.png`));
+        if (freshIndex > 0) {
+          const beforeFresh = win.gBrowser.tabs.length;
+          win.gURLBar.inputField.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
+          win.gURLBar.view.selectedRowIndex = freshIndex;
+          pressEnter(win);
+          await wait(() => win.gBrowser.currentURI.spec === url(term) && win.gBrowser.selectedTab !== target && !win.gURLBar.hasAttribute("zen-newtab"), `${label} existing address opened as a fresh page`);
+          fresh = win.gBrowser.selectedTab;
+          check(`${label}: a fresh-page choice preserves the existing matching tab`, documentId(target.linkedBrowser) === originalDocument && win.gBrowser.tabs.length === beforeFresh + (label === "main" ? 1 : 0));
+        }
+        win.gURLBar._zenHandleUrlbarClose?.();
         win.gBrowser.selectedTab = current;
         await search();
         const index = win.gURLBar.view.visibleResults.findIndex(r => r.type === mods.UrlbarShared.RESULT_TYPE.URL && r.payload.url === newPage);
@@ -743,7 +775,7 @@ async function phaseOne(mods) {
         win.gURLBar._zenHandleUrlbarClose?.();
         win.gURLBar.searchMode = null;
         win.gBrowser.selectedTab = restore;
-        for (const tab of new Set([target, current, opened])) if (tab && tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
+        for (const tab of new Set([target, current, opened, fresh, ...extraTabs])) if (tab && tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
       }
     };
     await verify(main, "main");
