@@ -56,6 +56,12 @@ These links keep opening the normal way:
 
 A little window doesn't come back after a restart or a crash.
 
+## Window startup
+
+Little Zen also speeds up a repeated sidebar lookup in Zen's native Cmd+N startup. New windows keep their synced pinned tabs and spaces. This helps large sidebars, though Zen still has to create every tab row.
+
+Set `littlezen.window-performance.enabled` to `false` in `about:config` to disable this optimization for windows opened afterward. See [the isolated startup benchmark](test/performance/README.md) for measurements and reproduction instructions.
+
 ## Test
 
 ```sh

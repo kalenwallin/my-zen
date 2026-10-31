@@ -14,7 +14,7 @@ setopt NULL_GLOB
 HERE=${0:A:h}
 APP=${ZEN_APP:-"/Applications/Zen Browser.app"}
 SUPPORT="$HOME/Library/Application Support/zen"
-SCRIPT=littlezen.sys.mjs
+SCRIPTS=(littlezen.sys.mjs littlezen-performance.sys.mjs)
 
 uninstall=0
 profile=""
@@ -46,7 +46,9 @@ if /usr/sbin/lsof -t "$profile/.parentlock" > /dev/null 2>&1; then
 fi
 
 if (( uninstall )); then
-  rm -f "$profile/chrome/JS/$SCRIPT"
+  for script in "${SCRIPTS[@]}"; do
+    rm -f "$profile/chrome/JS/$script"
+  done
 else
   if [[ ! -f "$APP/Contents/Resources/config.js" ]]; then
     echo "fx-autoconfig is not installed in $APP" >&2
@@ -59,7 +61,9 @@ else
     exit 1
   fi
   mkdir -p "$profile/chrome/JS"
-  cp "$HERE/src/$SCRIPT" "$profile/chrome/JS/"
+  for script in "${SCRIPTS[@]}"; do
+    cp "$HERE/src/$script" "$profile/chrome/JS/"
+  done
 fi
 
 # A precaution so an old copy can't run from the cache, like fx-autoconfig's own

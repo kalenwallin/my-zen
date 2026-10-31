@@ -1,0 +1,99 @@
+{
+  "date": "2026-10-31",
+  "zenVersion": "1.24b",
+  "zenBuild": "20261029123729",
+  "fixture": {
+    "pinnedTabs": 551,
+    "spaces": 19
+  },
+  "setup": "Visible isolated profile; Little Zen 0.5.0 loaded in both conditions; helper off/on/on/off; default tab loading preferences; no user extensions or styles",
+  "conditions": {
+    "baseline": {
+      "samples": 8,
+      "firstPaintMedianMs": 556.0,
+      "readyMedianMs": 816.0,
+      "allPinsAndSpacesPreserved": true,
+      "deferredPinSelectionPassed": true,
+      "timings": [
+        {
+          "firstPaintMs": 543,
+          "readyMs": 796
+        },
+        {
+          "firstPaintMs": 554,
+          "readyMs": 792
+        },
+        {
+          "firstPaintMs": 637,
+          "readyMs": 846
+        },
+        {
+          "firstPaintMs": 576,
+          "readyMs": 885
+        },
+        {
+          "firstPaintMs": 514,
+          "readyMs": 756
+        },
+        {
+          "firstPaintMs": 565,
+          "readyMs": 816
+        },
+        {
+          "firstPaintMs": 558,
+          "readyMs": 816
+        },
+        {
+          "firstPaintMs": 550,
+          "readyMs": 816
+        }
+      ]
+    },
+    "optimized": {
+      "samples": 8,
+      "firstPaintMedianMs": 467.5,
+      "readyMedianMs": 694.5,
+      "allPinsAndSpacesPreserved": true,
+      "deferredPinSelectionPassed": true,
+      "timings": [
+        {
+          "firstPaintMs": 442,
+          "readyMs": 652
+        },
+        {
+          "firstPaintMs": 453,
+          "readyMs": 708
+        },
+        {
+          "firstPaintMs": 470,
+          "readyMs": 681
+        },
+        {
+          "firstPaintMs": 465,
+          "readyMs": 675
+        },
+        {
+          "firstPaintMs": 457,
+          "readyMs": 670
+        },
+        {
+          "firstPaintMs": 524,
+          "readyMs": 825
+        },
+        {
+          "firstPaintMs": 555,
+          "readyMs": 776
+        },
+        {
+          "firstPaintMs": 523,
+          "readyMs": 753
+        }
+      ]
+    }
+  },
+  "validation": {
+    "automatedChecksPassed": 119,
+    "automatedChecksFailed": 0,
+    "visibleLimit": "The visible suite could not establish macOS focus; native keyboard and extension palette popup checks remain inconclusive."
+  }
+}

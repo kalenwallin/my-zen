@@ -255,6 +255,36 @@ async function phaseOne(mods) {
   await main.gZenWorkspaces.promiseInitialized;
   const firstSpace = main.gZenWorkspaces.getActiveWorkspace();
 
+  await scenario("workspace lookup optimization", async () => {
+    const workspace = main.document.createXULElement("zen-workspace");
+    const selector = ".zen-workspace-scroll-to-tab";
+    const createButton = () => {
+      const button = main.document.createXULElement("toolbarbutton");
+      button.className = selector.slice(1);
+      return button;
+    };
+    check("workspace startup optimization is installed", Object.hasOwn(Object.getPrototypeOf(workspace), "querySelector"));
+    check("missing workspace button returns null", workspace.querySelector(selector) === null);
+    const first = createButton();
+    workspace.append(first);
+    check("workspace lookup sees inserted buttons", workspace.querySelector(selector) === first);
+    const second = createButton();
+    workspace.prepend(second);
+    check("workspace lookup keeps first-match order", workspace.querySelector(selector) === second);
+    second.removeAttribute("class");
+    check("workspace lookup tracks class changes", workspace.querySelector(selector) === first);
+    const replacement = createButton();
+    first.replaceWith(replacement);
+    check("workspace lookup tracks replaced buttons", workspace.querySelector(selector) === replacement);
+    const nested = main.document.createXULElement("vbox");
+    nested.append(replacement);
+    workspace.prepend(nested);
+    check("workspace lookup finds nested buttons", workspace.querySelector(selector) === replacement);
+    check("other workspace selectors keep native behavior", workspace.querySelector("vbox > toolbarbutton") === replacement);
+    replacement.remove();
+    check("workspace lookup tracks removed buttons", workspace.querySelector(selector) === null);
+  });
+
   await scenario("load test extension", async () => {
     const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
     file.initWithPath(PathUtils.join(PathUtils.profileDir, "littlezen-test-extension"));
