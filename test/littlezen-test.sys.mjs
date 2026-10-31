@@ -12,6 +12,7 @@ const resultPath = name => PathUtils.join(RESULTS_DIR, name);
 
 const url = name => `https://example.com/?${name}`;
 const ROUTE_DEFAULT = "most-recent-space";
+const EXTENSION_ID = "littlezen-test@example.invalid";
 
 const checks = [];
 const lines = () =>
@@ -80,6 +81,8 @@ function modules() {
     ),
     ...ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs"),
     ...ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs"),
+    ...ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"),
+    ...ChromeUtils.importESModule("resource:///modules/ExtensionPopups.sys.mjs"),
   };
 }
 
@@ -169,15 +172,23 @@ function resultsFor(win) {
 }
 
 function pressEnter(win, options = {}) {
-  win.gURLBar.inputField.dispatchEvent(
-    new win.KeyboardEvent("keydown", {
+  for (const type of ["keydown", "keyup"]) {
+    win.gURLBar.inputField.dispatchEvent(new win.KeyboardEvent(type, {
       key: "Enter",
       keyCode: 13,
       bubbles: true,
       cancelable: true,
       ...options,
-    })
-  );
+    }));
+  }
+}
+
+function typeCharacter(win, key) {
+  const input = win.gURLBar.inputField;
+  input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  input.dispatchEvent(new win.InputEvent("beforeinput", { inputType: "insertText", data: key, bubbles: true, cancelable: true }));
+  input.setRangeText(key, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new win.InputEvent("input", { inputType: "insertText", data: key, bubbles: true }));
 }
 
 function pressCommandO(win) {
@@ -243,6 +254,13 @@ async function phaseOne(mods) {
   const main = BrowserWindowTracker.getTopWindow();
   await main.gZenWorkspaces.promiseInitialized;
   const firstSpace = main.gZenWorkspaces.getActiveWorkspace();
+
+  await scenario("load test extension", async () => {
+    const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    file.initWithPath(PathUtils.join(PathUtils.profileDir, "littlezen-test-extension"));
+    const addon = await mods.AddonManager.installTemporaryAddon(file);
+    check("test extension is active in the throwaway profile", addon.isActive && addon.temporarilyInstalled);
+  });
 
   let little;
   await scenario("open", async () => {
@@ -378,6 +396,7 @@ async function phaseOne(mods) {
     check("command-T opens the palette", win.gURLBar.view.isOpen && win.gURLBar.focused, { open: win.gURLBar.view.isOpen, focused: win.gURLBar.focused });
     check("command-T opens no tab", win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore);
     check("the palette starts empty", win.gURLBar.value === "", win.gURLBar.value);
+    check("the first available result is automatically selected", win.gURLBar.view.selectedRowIndex === 0, win.gURLBar.view.selectedRowIndex);
 
     runCommand(win, "cmd_newNavigatorTab");
     await wait(() => !win.gURLBar.view.isOpen, "palette closed");
@@ -386,6 +405,118 @@ async function phaseOne(mods) {
     check("closing the palette restores the address", win.gURLBar.value.includes("example.com"), win.gURLBar.value);
     win.close();
     await wait(() => win.closed, "palette window closed");
+  });
+
+  await scenario("previous tabs in both windows", async () => {
+    const verify = async (win, label) => {
+      const restore = win.gBrowser.selectedTab;
+      const first = win.gBrowser.addTrustedTab(url(`${label}-first`));
+      const second = win.gBrowser.addTrustedTab(url(`${label}-second`));
+      let typedTab;
+      try {
+        win.gBrowser.selectedTab = first;
+        await wait(() => documentId(first.linkedBrowser) && first.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-first`), `${label} first page committed`);
+        win.gBrowser.selectedTab = second;
+        await wait(() => second.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-second`), `${label} second page committed`);
+        await save();
+        const firstDocument = documentId(first.linkedBrowser);
+        const count = win.gBrowser.tabs.length;
+        runCommand(win, "cmd_newNavigatorTab");
+        const selected = await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0, `${label} previous tab selected`, 5000);
+        await IOUtils.writeJSON(resultPath(`previous-${label}.json`), {
+          url: win.gBrowser.currentURI.spec, open: win.gURLBar.view.isOpen,
+          active: win.gURLBar.hasAttribute("zen-newtab"), selected: win.gURLBar.view.selectedRowIndex,
+          results: win.gURLBar.view.visibleResults.map(r => ({ command: r.commandId, title: r.payload.title })),
+          firstPresent: win.gBrowser.tabs.includes(first), secondPresent: win.gBrowser.tabs.includes(second),
+        });
+        check(`${label}: previous tab is first and selected`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0);
+        check(`${label}: selection keeps the input empty`, win.gURLBar.value === "", win.gURLBar.value);
+        await save();
+        if (!selected) return;
+        if (VISIBLE) win.windowUtils.sendNativeKeyEvent(0, 36, 0, "\r", "\r");
+        else pressEnter(win);
+        await wait(() => win.gBrowser.selectedTab === first && !win.gURLBar.hasAttribute("zen-newtab"), `${label} switched to previous tab`);
+        check(`${label}: Enter switches without loading or creating a tab`, win.gBrowser.selectedTab === first && documentId(first.linkedBrowser) === firstDocument && win.gBrowser.tabs.length === count);
+
+        runCommand(win, "cmd_newNavigatorTab");
+        await wait(() => win.gURLBar.view.selectedRowIndex === 0, `${label} reopened with a selection`);
+        if (VISIBLE) {
+          win.windowUtils.sendNativeKeyEvent(0, 12, 0, "q", "q");
+          await wait(() => win.gURLBar.value === "q", `${label} native typing reached the input`);
+        } else typeCharacter(win, "q");
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: typing returns to the input`, win.gURLBar.focused && win.gURLBar.value === "q" && win.gURLBar.view.selectedRowIndex === -1, { value: win.gURLBar.value, selected: win.gURLBar.view.selectedRowIndex });
+        check(`${label}: previous tab stays first while typing`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab");
+        if (VISIBLE) {
+          win.windowUtils.sendNativeKeyEvent(0, 125, 0, "", "");
+          await wait(() => win.gURLBar.view.selectedRowIndex >= 0, `${label} native arrow selected a result`);
+          win.windowUtils.sendNativeKeyEvent(0, 6, 0, "z", "z");
+          await wait(() => win.gURLBar.value === "qz", `${label} native typing resumed the draft`);
+        } else {
+          win.gURLBar.inputField.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
+          typeCharacter(win, "z");
+        }
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: typing after row navigation preserves the draft`, win.gURLBar.value === "qz" && win.gURLBar.view.selectedRowIndex === -1, win.gURLBar.value);
+        const target = url(`${label}-typed`);
+        await win.gURLBar.search(target);
+        await win.gURLBar.lastQueryContextPromise;
+        pressEnter(win);
+        await wait(() => win.gBrowser.currentURI.spec === target, `${label} typed URL loaded`);
+        typedTab = tabFor(win, target);
+        check(`${label}: typed Enter uses the input instead of switching tabs`, win.gBrowser.currentURI.spec === target, win.gBrowser.currentURI.spec);
+      } finally {
+        win.gURLBar._zenHandleUrlbarClose?.();
+        await wait(() => !win.gURLBar.hasAttribute("zen-newtab"), `${label} palette closed`);
+        win.gBrowser.selectedTab = restore;
+        for (const tab of new Set([first, second, typedTab])) {
+          if (tab && tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
+        }
+      }
+    };
+    await verify(main, "main");
+    const win = await openLittle(url("previous-local"));
+    const mainTabs = urlsIn(main).length;
+    try {
+      await verify(win, "little");
+      check("previous-tab switching stays in the little window", urlsIn(main).length === mainTabs && !win.closed);
+    } finally {
+      win.close();
+      await wait(() => win.closed, "previous-tab little window closed");
+    }
+  });
+
+  await scenario("compact palette toolbar", async () => {
+    const compact = main.gZenCompactModeManager.preference;
+    let win;
+    try {
+      main.gZenCompactModeManager.preference = true;
+      await wait(() => main.gZenCompactModeManager.preference && !main.document.documentElement.hasAttribute("zen-compact-animating"), "compact mode enabled");
+      win = await openLittle(url("compact-palette"));
+      for (const [target, label] of [[main, "main"], [win, "little"]]) {
+        runCommand(target, "cmd_newNavigatorTab");
+        await wait(() => target.gURLBar.view.isOpen && target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette opened`);
+        const wrapper = target.document.getElementById("zen-appcontent-navbar-wrapper");
+        wrapper.setAttribute("zen-has-hover", "true");
+        const navbar = target.document.getElementById("nav-bar");
+        check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
+        check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
+        check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
+        check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
+        await snapshot(target, resultPath(`compact-${label}.png`));
+        runCommand(target, "cmd_newNavigatorTab");
+        await wait(() => !target.gURLBar.hasAttribute("zen-newtab") && !target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette closed`);
+        check(`${label}: closing restores normal toolbar styling`, target.getComputedStyle(navbar).visibility !== "hidden");
+        wrapper.removeAttribute("zen-has-hover");
+      }
+    } finally {
+      if (win && !win.closed) {
+        win.close();
+        await wait(() => win.closed, "compact little window closed");
+      }
+      main.gZenCompactModeManager.preference = compact;
+      await wait(() => main.gZenCompactModeManager.preference === compact && !main.document.documentElement.hasAttribute("zen-compact-animating"), "compact mode restored");
+    }
   });
 
   await scenario("palette navigates in place", async () => {
@@ -447,7 +578,7 @@ async function phaseOne(mods) {
     await snapshot(win, resultPath("palette-actions.png"));
     const pin = commands(await search(win, "pin tab"));
     check("sidebar actions leave the palette", !pin.includes("cmd_zenTogglePinTab"), pin);
-    const space = (await search(win, "new space")).filter(r => r.provider === "ZenUrlbarProviderGlobalActions");
+    const space = (await search(win, "new space")).filter(r => r.provider === "ZenUrlbarProviderGlobalActions" && typeof r.command === "string");
     check("space actions leave the palette", space.length === 0, space);
     win.gURLBar.handleRevert();
     win.gURLBar.view.close();
@@ -470,6 +601,63 @@ async function phaseOne(mods) {
     check("a palette action runs in the little window", documentId(browser) !== idBefore && browser.currentURI.spec === url("palette-actions"));
     win.close();
     await wait(() => win.closed, "actions window closed");
+  });
+
+  await scenario("profile extensions", async () => {
+    const win = await openLittle(url("extensions"));
+    try {
+      const browser = win.gBrowser.selectedBrowser;
+      await wait(() => browser.contentTitle === "Little Zen extension active", "content script ran in the little window");
+      check("profile content scripts run in the little window", browser.contentTitle === "Little Zen extension active");
+      const button = win.document.getElementById("unified-extensions-button");
+      check("the Extensions button is visible", !button.hidden && button.getBoundingClientRect().width > 0 && win.getComputedStyle(button).visibility === "visible");
+      const policy = win.WebExtensionPolicy.getByID(EXTENSION_ID);
+      const action = win.gUnifiedExtensions.browserActionFor(policy);
+      const mainNode = action.widget.forWindow(main).node;
+      const mainParent = mainNode.parentNode;
+      const node = action.widget.forWindow(win).node;
+      const popupTitle = `Little Zen popup: ${url("extensions")}`;
+      const popupForWindow = () => [...win.document.querySelectorAll("browser")].find(b => b.contentTitle === popupTitle);
+      runCommand(win, "cmd_newNavigatorTab");
+      win.gURLBar.searchMode = { source: mods.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
+      await win.gURLBar.search("Little Zen Test Extension");
+      await win.gURLBar.lastQueryContextPromise;
+      const index = win.gURLBar.view.visibleResults.findIndex(r => r.payload.extensionId === EXTENSION_ID);
+      check("profile extension actions appear in the palette", index >= 0);
+      await snapshot(win, resultPath("extensions-palette.png"));
+      if (VISIBLE && index >= 0) {
+        win.gURLBar.view.selectedRowIndex = index;
+        pressEnter(win);
+        await wait(popupForWindow, "extension popup opened from the palette");
+        check("the palette opens the extension for the little window tab", !!popupForWindow());
+        mods.ViewPopup.for(policy.extension, win)?.closePopup();
+        await wait(() => !mods.ViewPopup.for(policy.extension, win), "palette extension popup closed");
+      }
+      if (!VISIBLE) {
+        runCommand(win, "cmd_newNavigatorTab");
+      }
+      await wait(() => !win.gURLBar.hasAttribute("zen-newtab"), "extension palette dismissed");
+
+      button.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      await wait(() => win.gUnifiedExtensions.panel.state === "open", "Extensions menu opened");
+      check("pinned extensions appear in the little window menu", node.closest("#overflowed-extensions-list") && node.getBoundingClientRect().height > 0);
+      check("main window extension pins stay in place", mainNode.parentNode === mainParent && !mainNode.hasAttribute("artificallyOverflowed"));
+      await snapshot(win, resultPath("extensions.png"));
+
+      if (VISIBLE) {
+        node.querySelector(".unified-extensions-item-action-button").doCommand();
+        await wait(popupForWindow, "extension popup opened from the menu");
+        check("the menu opens the extension for the little window tab", !!popupForWindow());
+        mods.ViewPopup.for(policy.extension, win)?.closePopup();
+        await wait(() => !mods.ViewPopup.for(policy.extension, win), "menu extension popup closed");
+      }
+      win.gUnifiedExtensions.panel.hidePopup();
+      await wait(() => win.gUnifiedExtensions.panel.state === "closed", "Extensions menu closed");
+
+    } finally {
+      win.close();
+      await wait(() => win.closed, "extension window closed");
+    }
   });
 
   await scenario("links stay in the window", async () => {

@@ -39,6 +39,7 @@ mkdir -p "$PROFILE/chrome/JS" "$RESULTS"
 cp -R "$UTILS" "$PROFILE/chrome/utils"
 cp "$HERE/../src/littlezen.sys.mjs" "$HERE/littlezen-test.sys.mjs" "$PROFILE/chrome/JS/"
 cp "$HERE/user.js" "$PROFILE/user.js"
+cp -R "$HERE/extension" "$PROFILE/littlezen-test-extension"
 rm -f "$RESULTS"/*
 
 snapshot() {

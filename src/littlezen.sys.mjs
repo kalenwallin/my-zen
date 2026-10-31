@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.2.0
+// @version     0.4.0
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
+  AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
   BrowserDOMWindow: "resource:///modules/BrowserDOMWindow.sys.mjs",
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
   gZenSpaceRoutingManager:
@@ -29,6 +30,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
 const ENABLED_PREF = "littlezen.enabled";
 const SESSION_MARK = "littleZen";
 const MOST_RECENT_SPACE = "most-recent-space";
+const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
 
@@ -154,12 +156,220 @@ export async function promote(win) {
 // Popups get a read-only address bar. Unlocking it is all Zen's ⌘T needs.
 function unlockPalette(win) {
   win.gURLBar.readOnly = false;
-  const controller = win.gURLBar.parentController;
+}
+
+function setUpPalette(win) {
+  const { gURLBar: bar, gBrowser, document } = win;
+  const root = document.documentElement;
+  // A floating palette leaves its current tab underneath. Keep visit history
+  // per window, including tabs in other spaces, to find a different last tab.
+  const recentTabs = [];
+  let session = null;
+  let opening = false;
+  const tabs = () => [...new Set([
+    ...gBrowser.tabs,
+    ...(win.gZenWorkspaces?.allStoredTabs ?? []),
+  ])];
+  const valid = tab =>
+    tab && !tab.closing && tabs().includes(tab) &&
+    !tab.hasAttribute("zen-empty-tab");
+  const remember = () => {
+    const tab = gBrowser.selectedTab;
+    if (valid(tab)) {
+      const index = recentTabs.indexOf(tab);
+      if (index >= 0) recentTabs.splice(index, 1);
+      recentTabs.unshift(tab);
+    }
+  };
+  remember();
+  gBrowser.tabContainer.addEventListener("TabSelect", remember);
+  gBrowser.tabContainer.addEventListener("TabClose", event => {
+    const index = recentTabs.indexOf(event.target);
+    if (index >= 0) recentTabs.splice(index, 1);
+  });
+  Promise.resolve(win.gZenWorkspaces?.promiseInitialized).then(() => {
+    if (win.closed) return;
+    remember();
+    for (const tab of [...tabs()].sort((a, b) => b.lastAccessed - a.lastAccessed)) {
+      if (valid(tab) && !recentTabs.includes(tab)) recentTabs.push(tab);
+    }
+  });
+
+  const currentSession = () => {
+    if (!bar.hasAttribute("zen-newtab")) {
+      session = null;
+      return null;
+    }
+    if (!session) {
+      remember();
+      const tab = recentTabs.find(t => t !== gBrowser.selectedTab && valid(t));
+      session = { tab, mode: "initial", draft: "" };
+      if (tab) {
+        const result = new lazy.UrlbarResult({
+          type: lazy.UrlbarShared.RESULT_TYPE.DYNAMIC,
+          source: lazy.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS,
+          payload: {
+            title: "Switch to Tab",
+            suggestion: "Switch to Tab",
+            prettyName: tab.label || tab.linkedBrowser.currentURI.spec,
+            dynamicType: "zen-actions",
+            zenAction: true,
+            icon: tab.image || "chrome://global/skin/icons/defaultFavicon.svg",
+            query: "",
+            shortcutContent: "",
+            zenCommand: () => {
+              if (!valid(tab)) return;
+              Promise.resolve(win.gZenWorkspaces?.switchTabIfNeeded(tab)).then(() => {
+                if (!win.closed && valid(tab)) {
+                  gBrowser.selectedTab = tab;
+                  tab.linkedBrowser.focus();
+                }
+              }).catch(e => console.error("[LittleZen] Previous tab:", e));
+            },
+          },
+        });
+        result.providerName = "ZenUrlbarProviderGlobalActions";
+        result.commandId = PREVIOUS_TAB_COMMAND;
+        // This result is inserted after the providers manager decorates rows.
+        const provider = lazy.ProvidersManager.getInstanceForSap("urlbar")
+          .getProvider(result.providerName);
+        result.payload.viewTemplate = provider.getViewTemplate(result);
+        result.payload.viewUpdate = provider.getViewUpdate(result);
+        session.result = result;
+      }
+    }
+    return session;
+  };
+
+  const controller = bar.parentController;
   const startQuery = controller.startQuery;
   controller.startQuery = function (queryContext) {
-    paletteQueries.set(queryContext, win);
+    if (littleWindows.has(win)) paletteQueries.set(queryContext, win);
+    currentSession();
     return startQuery.call(this, queryContext);
   };
+  const view = bar.view;
+  const syncSelection = () => {
+    const state = currentSession();
+    if (!state || !view.isOpen || !view.visibleResults.length) return;
+    if (state.mode === "initial" && view.selectedRowIndex !== 0) {
+      view.selectedRowIndex = 0;
+      bar.inputField.value = state.draft;
+    }
+    if (state.mode === "input" && view.selectedRowIndex >= 0) {
+      view.selectedRowIndex = -1;
+      bar.inputField.value = state.draft;
+    }
+  };
+  const showResults = view.onQueryResults;
+  view.onQueryResults = function (context) {
+    const state = currentSession();
+    context.results = context.results.filter(
+      result => result.commandId !== PREVIOUS_TAB_COMMAND
+    );
+    if (state?.result && valid(state.tab)) {
+      context.results = [state.result, ...context.results].slice(0, context.maxResults);
+    }
+    const result = showResults.call(this, context);
+    syncSelection();
+    return result;
+  };
+  const finishQuery = view.onQueryFinished;
+  view.onQueryFinished = function (context) {
+    if (currentSession()?.result && !context.results.length) this.onQueryResults(context);
+    const result = finishQuery.call(this, context);
+    syncSelection();
+    return result;
+  };
+
+  const editInput = () => {
+    if (opening) return;
+    const state = currentSession();
+    if (!state) return;
+    state.mode = "input";
+    if (view.isOpen && view.selectedRowIndex >= 0) view.selectedRowIndex = -1;
+    bar.inputField.value = state.draft;
+    bar.inputField.focus();
+  };
+  bar.addEventListener("keydown", event => {
+    const state = currentSession();
+    if (!state) return;
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Tab"].includes(event.key)) state.mode = "navigation";
+    if ((event.key.length === 1 && !event.metaKey && !event.ctrlKey) || event.key === "Backspace" || event.key === "Delete") editInput();
+  }, true);
+  bar.inputField.addEventListener("beforeinput", editInput, true);
+  bar.inputField.addEventListener("input", () => {
+    const state = currentSession();
+    const draft = bar.inputField.value;
+    if (!opening && state && (draft || state.mode !== "initial")) {
+      state.draft = draft;
+      editInput();
+    }
+  }, true);
+  bar.addEventListener("mousedown", event => {
+    const state = currentSession();
+    if (state && event.target.closest(".urlbarView-row")) state.mode = "navigation";
+  }, true);
+
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    :root[little-zen-compact-palette] #zen-appcontent-navbar-wrapper {
+      height: var(--zen-element-separation, 0px) !important;
+      min-height: 0 !important;
+      overflow: visible !important;
+      contain: none !important;
+      transition: none !important;
+    }
+    :root[little-zen-compact-palette] #zen-appcontent-navbar-container { opacity: 1 !important; }
+    :root[little-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #little-zen-promote, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
+      visibility: hidden !important;
+      pointer-events: none !important;
+      background: transparent !important;
+      box-shadow: none !important;
+    }
+    :root[little-zen-compact-palette] #urlbar[zen-newtab] {
+      visibility: visible !important;
+      pointer-events: auto !important;
+      opacity: 1 !important;
+    }
+  `;
+  root.appendChild(style);
+  const syncToolbar = () => {
+    currentSession();
+    const compact = root.getAttribute("zen-compact-mode") === "true" ||
+      (littleWindows.has(win) && Services.prefs.getBoolPref("zen.view.compact.enable-at-startup", false));
+    root.toggleAttribute("little-zen-compact-palette", compact && bar.hasAttribute("zen-newtab"));
+  };
+  const observer = new win.MutationObserver(syncToolbar);
+  observer.observe(bar, { attributes: true, attributeFilter: ["zen-newtab"] });
+  observer.observe(root, { attributes: true, attributeFilter: ["zen-compact-mode"] });
+  const compactPref = "zen.view.compact.enable-at-startup";
+  Services.prefs.addObserver(compactPref, syncToolbar);
+  win.addEventListener("unload", () => {
+    observer.disconnect();
+    Services.prefs.removeObserver(compactPref, syncToolbar);
+  }, { once: true });
+  const handleNewTab = win.gZenUIManager.handleNewTab;
+  win.gZenUIManager.handleNewTab = function (...args) {
+    const wasOpen = bar.hasAttribute("zen-newtab");
+    opening = !wasOpen;
+    try {
+      const result = handleNewTab.apply(this, args);
+      if (!wasOpen && bar.hasAttribute("zen-newtab")) {
+        const state = currentSession();
+        state.mode = "initial";
+        state.draft = "";
+        bar.searchMode = null;
+        // Start fresh even when Zen is still retaining the last query.
+        bar.search("");
+        syncSelection();
+      }
+      return result;
+    } finally {
+      opening = false;
+    }
+  };
+  syncToolbar();
 }
 
 function limitPaletteProviders() {
@@ -167,7 +377,7 @@ function limitPaletteProviders() {
 
   const actions = manager.getProvider("ZenUrlbarProviderGlobalActions");
   const startActions = actions.startQuery;
-  actions.startQuery = function (queryContext, addCallback) {
+  actions.startQuery = async function (queryContext, addCallback) {
     const win = paletteQueries.get(queryContext);
     if (!win) {
       return startActions.call(this, queryContext, addCallback);
@@ -181,11 +391,29 @@ function limitPaletteProviders() {
     const query = queryContext.trimmedLowerCaseSearchString;
     const commandsMode =
       queryContext.searchMode?.source === RESULT_SOURCE.ZEN_ACTIONS;
+    const available = lazy.globalActions.filter(
+      action => PALETTE_ACTIONS.has(action.command) && action.isAvailable(win)
+    );
+    const addons = await lazy.AddonManager.getAddonsByTypes(["extension"]);
+    if (queryContext.canceled || win.closed) {
+      return;
+    }
+    for (const policy of win.gUnifiedExtensions.getActivePolicies()) {
+      if (!win.gUnifiedExtensions.browserActionFor(policy)) {
+        continue;
+      }
+      available.push({
+        label: policy.name,
+        icon:
+          addons.find(addon => addon.id === policy.id)?.iconURL ??
+          "chrome://mozapps/skin/extensions/extension.svg",
+        commandId: `zen:extension-${policy.id}`,
+        extensionId: policy.id,
+      });
+    }
     let index = 0;
-    for (const action of lazy.globalActions) {
+    for (const action of available) {
       if (
-        !PALETTE_ACTIONS.has(action.command) ||
-        !action.isAvailable(win) ||
         !action.label ||
         (!query && !commandsMode) ||
         !query.split(/\s+/).every(word => action.label.toLowerCase().includes(word))
@@ -199,6 +427,7 @@ function limitPaletteProviders() {
           title: action.label,
           suggestion: action.label,
           zenCommand: action.command,
+          extensionId: action.extensionId,
           dynamicType: "zen-actions",
           zenAction: true,
           query: commandsMode ? action.label : queryContext.searchString,
@@ -315,6 +544,52 @@ function scopeOpenLinkIn() {
   };
 }
 
+function showExtensions(win) {
+  const extensions = win.gUnifiedExtensions;
+  extensions.init();
+  const button = win.document.getElementById("unified-extensions-button");
+  // Popup chrome hides toolbar extras. Show this window's existing button
+  // without changing the profile's toolbar layout or visibility preference.
+  button.classList.remove("chromeclass-toolbar-additional");
+  button.style.setProperty("display", "flex", "important");
+  Object.defineProperty(extensions, "buttonAlwaysVisible", {
+    configurable: true,
+    value: true,
+  });
+  extensions.updateButtonVisibility();
+  win.document.getElementById("little-zen-promote").after(button);
+
+  const overflowPinned = () => {
+    // Pinned buttons are hidden by popup chrome too. Use the same local DOM
+    // overflow as Firefox's collapsed toolbars, keeping main's pins untouched.
+    const list = extensions.panel.querySelector("#overflowed-extensions-list");
+    for (const policy of extensions.getActivePolicies()) {
+      const action = extensions.browserActionFor(policy);
+      const widget = action?.widget;
+      const node = widget?.forWindow(win).node;
+      if (widget?.areaType !== "toolbar" || !node) {
+        continue;
+      }
+      node.setAttribute("overflowedItem", "true");
+      node.setAttribute("artificallyOverflowed", "true");
+      node.setAttribute("cui-anchorid", button.id);
+      node.classList.remove("chromeclass-toolbar-additional");
+      list.appendChild(node);
+      extensions._updateWidgetClassName(widget.id, true);
+    }
+  };
+  // Prepare anchors even if the first action comes from the palette or an
+  // extension keyboard shortcut rather than opening the Extensions menu.
+  overflowPinned();
+  const togglePanel = extensions.togglePanel;
+  extensions.togglePanel = function (...args) {
+    if (!args[2] || args[2] === this.panel) {
+      overflowPinned();
+    }
+    return togglePanel.apply(this, args);
+  };
+}
+
 function setUpLittleWindow(win) {
   lazy.SessionStore.setCustomWindowValue(win, SESSION_MARK, "true");
   unlockPalette(win);
@@ -329,6 +604,7 @@ function setUpLittleWindow(win) {
     promote(win).catch(e => console.error("[LittleZen]", e))
   );
   win.document.getElementById("urlbar-container")?.after(button);
+  showExtensions(win);
 
   win.addEventListener(
     "keydown",
@@ -414,6 +690,7 @@ function onWindowReady(win) {
       Cu.reportError(e);
     }
   }
+  if (win.gURLBar && win.gBrowser) setUpPalette(win);
 }
 
 // This has to beat SessionStartup reading the session file.

@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "name": "Little Zen Test Extension",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": { "id": "littlezen-test@example.invalid" }
+  },
+  "permissions": ["tabs"],
+  "browser_action": {
+    "default_title": "Little Zen Test Extension",
+    "default_area": "navbar",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [{
+    "matches": ["https://example.com/*"],
+    "js": ["content.js"]
+  }]
+}

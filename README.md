@@ -35,7 +35,15 @@ To turn it off without uninstalling, set `littlezen.enabled` to `false` in `abou
 
 Links requesting a new tab stay in the little window. Pages that need a fresh browser, such as `target="_blank"` links and `window.open()`, open a local page on top of the current one. An explicit change of container also gets a local page so its login context is preserved. A site can still open a separate popup with window features, for example a sign-in dialog.
 
-The palette keeps page actions such as reload, find, print, and copy URL. Actions for the main window's sidebar, spaces, and settings are excluded. Choosing a “Switch to Tab” result loads that URL locally.
+The little-window palette keeps page actions such as reload, find, print, and copy URL. Actions for the main window's sidebar, spaces, and settings are excluded. A normal “Switch to Tab” suggestion for a main-window tab loads its URL locally; the previous-tab option below switches between existing local pages.
+
+The following Cmd+T behavior applies to both the main Zen window and Little Zen:
+
+- In compact mode, the top toolbar stays hidden while the floating palette is open, including when you hover over it.
+- The first row switches to the previously viewed different tab in that same window. It stays first while you search. A little window needs at least two local pages to have a previous-tab option.
+- Each opening starts with an empty input and the first result selected. Enter activates that result. Typing, pasting, or composing text returns to the input; Enter then uses your typed URL or search. Arrow keys still select results.
+
+**Extensions:** the puzzle-piece button opens your profile's Extensions menu, including extensions pinned in your main window. You can also search for an extension by name in the ⌘T palette. Its popup opens for the current little-window page. Little Zen uses the same installed extensions, permissions, and settings as the profile it runs in; no separate installation or copy is needed. Your main window's pin layout is preserved.
 
 The little window uses the same container a normal tab would, so you stay signed in. If your external links route to a space, a promoted tab lands in that space. Otherwise it joins the active space.
 
@@ -54,9 +62,9 @@ A little window doesn't come back after a restart or a crash.
 ./test/run.sh
 ```
 
-This runs your installed Zen in headless mode with a throwaway profile, loads a few `example.com` pages, and prints a pass or fail for each check. It exits non-zero if anything fails, so it's how to check whether a Zen update broke Little Zen. The run ends with a deliberate crash of that throwaway Zen. Results and a rendered image of the window go to `test/results/`.
+This runs your installed Zen in headless mode with a throwaway profile, loads a few `example.com` pages and a temporary fixture extension, and prints a pass or fail for each check. It exits non-zero if anything fails, so it's how to check whether a Zen update broke Little Zen. The run ends with a deliberate crash of that throwaway Zen. Results and rendered images go to `test/results/`.
 
-`LITTLE_ZEN_VISIBLE=1 ./test/run.sh` also checks focus, a link handed over by a second process, and native keyboard shortcuts. It shows real windows for about two minutes.
+`LITTLE_ZEN_VISIBLE=1 ./test/run.sh` also checks focus, a link handed over by a second process, native keyboard shortcuts, and extension popups opened from the menu and palette. It shows real windows for about two minutes.
 
 ## How it works
 
