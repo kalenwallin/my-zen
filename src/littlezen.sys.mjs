@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.2
+// @version     0.6.4
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -35,6 +35,7 @@ const ENABLED_PREF = "littlezen.enabled";
 const SESSION_MARK = "littleZen";
 const MOST_RECENT_SPACE = "most-recent-space";
 const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
+const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
 
@@ -209,6 +210,25 @@ function setUpPalette(win) {
       remember();
       const tab = recentTabs.find(t => t !== gBrowser.selectedTab && valid(t));
       session = { tab, mode: "initial", draft: "" };
+      // Capture one web link per opening, so the selected row keeps the same
+      // destination while providers refresh or the user navigates the list.
+      const clipboard = win.readFromClipboard().trim();
+      const link = clipboard.length <= 2048 && !/\s/.test(clipboard)
+        ? URL.parse(clipboard) : null;
+      if (link && ["http:", "https:"].includes(link.protocol)) {
+        const result = new lazy.UrlbarResult({
+          type: lazy.UrlbarShared.RESULT_TYPE.URL,
+          source: lazy.UrlbarShared.RESULT_SOURCE.OTHER_LOCAL,
+          payload: {
+            title: lazy.UrlbarShared.prepareUrlForDisplay(link.href, { trimURL: false }),
+            url: link.href,
+            icon: "chrome://global/skin/icons/clipboard.svg",
+          },
+        });
+        result.providerName = "UrlbarProviderClipboard";
+        result.commandId = CLIPBOARD_COMMAND;
+        session.clipboardResult = result;
+      }
       if (tab) {
         const result = new lazy.UrlbarResult({
           type: lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH,
@@ -284,7 +304,8 @@ function setUpPalette(win) {
   view.onQueryResults = function (context) {
     const state = currentSession();
     context.results = context.results.filter(
-      result => result.commandId !== PREVIOUS_TAB_COMMAND && !result.commandId?.startsWith("littlezen:deferred-tab:")
+      result => result.commandId !== PREVIOUS_TAB_COMMAND && result.commandId !== CLIPBOARD_COMMAND &&
+        !result.commandId?.startsWith("littlezen:deferred-tab:")
     );
     const query = context.searchString.trim().toLocaleLowerCase();
     if (query && !littleWindows.has(win)) {
@@ -319,22 +340,35 @@ function setUpPalette(win) {
       });
       context.results = [...deferred, ...context.results].slice(0, context.maxResults);
     }
-    if (state?.result && valid(state.tab)) {
-      const previous = state.result.payload;
-      context.results = [state.result, ...context.results.filter(result =>
-        result.type !== lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
-        result.payload.url !== previous.url ||
-        (result.payload.userContext?.id ?? 0) !== previous.userContext.id ||
-        (result.payload.tabGroup ?? "") !== (previous.tabGroup ?? "")
-      )].slice(0, context.maxResults);
+    if (!context.searchString && !state?.draft) {
+      const pinned = [];
+      if (state?.clipboardResult) {
+        pinned.push(state.clipboardResult);
+        context.results = context.results.filter(result => result.providerName !== "UrlbarProviderClipboard");
+      }
+      if (state?.result && valid(state.tab)) {
+        const previous = state.result.payload;
+        pinned.push(state.result);
+        context.results = context.results.filter(result =>
+          result.type !== lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
+          result.payload.url !== previous.url ||
+          (result.payload.userContext?.id ?? 0) !== previous.userContext.id ||
+          (result.payload.tabGroup ?? "") !== (previous.tabGroup ?? "")
+        );
+      }
+      context.results = [...pinned, ...context.results].slice(0, context.maxResults);
     }
+    // The native view expects at least one result. Let onQueryFinished clear
+    // the old rows when typing leaves no matches after removing our pinned row.
+    if (!context.results.length) return undefined;
     const result = showResults.call(this, context);
     syncSelection();
     return result;
   };
   const finishQuery = view.onQueryFinished;
   view.onQueryFinished = function (context) {
-    if (!context.results.length && (currentSession()?.result ||
+    const state = currentSession();
+    if (!context.results.length && ((!context.searchString && !state?.draft && (state?.clipboardResult || state?.result)) ||
         (context.searchString && getDeferredTabs(win).length))) this.onQueryResults(context);
     const result = finishQuery.call(this, context);
     syncSelection();

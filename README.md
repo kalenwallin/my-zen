@@ -40,7 +40,9 @@ The little-window palette keeps page actions such as reload, find, print, and co
 The following Cmd+T behavior applies to both the main Zen window and Little Zen:
 
 - In compact mode, the top toolbar stays hidden while the floating palette is open, including when you hover over it. Toggling the palette preserves the page's viewport and scroll position in both window types.
-- The first row switches to the previously viewed different tab in that same window. It uses Zen's native Switch to Tab row, with the page title, favicon and standard switch arrow, and stays first while you search. Enter or a click selects that exact tab without reloading it. A little window needs at least two local pages to have a previous-tab option.
+- With an empty input and a copied web link, the first row offers to visit the clipboard link (Paste and Go). It uses Zen's native clipboard row; Enter or a click opens the link through the palette's normal navigation.
+- The previously viewed different tab in that window is pinned second when a clipboard link is available, or first otherwise. It uses Zen's native Switch to Tab row, with the page title, favicon and standard switch arrow. Enter or a click selects that exact tab without reloading it. A little window needs at least two local pages to have a previous-tab option.
+- Typing hides both pinned options; clearing the input restores them.
 - Each opening starts with an empty input and the first result selected. Enter activates that result. Typing, pasting, or composing text returns to the input; Enter then uses your typed URL or search. Arrow keys still select results.
 
 **Extensions:** the puzzle-piece button opens your profile's Extensions menu, including extensions pinned in your main window. You can also search for an extension by name in the ⌘T palette. Its popup opens for the current little-window page. Little Zen uses the same installed extensions, permissions, and settings as the profile it runs in; no separate installation or copy is needed. Your main window's pin layout is preserved.

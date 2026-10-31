@@ -117,6 +117,15 @@ async function phaseOne(main) {
   if (!third.gURLBar.hasAttribute("zen-newtab")) third.document.getElementById("cmd_newNavigatorTab").doCommand();
   await wait(() => third.gURLBar.view.isOpen, "palette opened before search");
   check("new-window palette input is editable", !third.gURLBar.readOnly);
+  const { UrlbarShared } = ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs");
+  third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
+  await third.gURLBar.search("zzzz-no-matching-action-zzzz");
+  await third.gURLBar.lastQueryContextPromise;
+  check("an unmatched command query hides the pinned previous-tab option", !third.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+  check("an empty results list keeps the typed query editable", third.gURLBar.value === "zzzz-no-matching-action-zzzz" && third.gURLBar.hasAttribute("zen-newtab"));
+  third.gURLBar.searchMode = null;
+  await third.gURLBar.search("");
+  await third.gURLBar.lastQueryContextPromise;
   const input = third.gURLBar.inputField;
   const query = "space-3-pin-2";
   input.dispatchEvent(new third.KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true }));
@@ -242,6 +251,7 @@ async function phaseThree(main) {
 
 let started = false;
 if (PHASE && DIR) Services.obs.addObserver(async main => {
+  main.readFromClipboard = () => "";
   if (started) return;
   started = true;
   try {

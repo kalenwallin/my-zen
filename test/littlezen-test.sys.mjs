@@ -511,7 +511,7 @@ async function phaseOne(mods) {
         } else typeCharacter(win, "q");
         await win.gURLBar.lastQueryContextPromise;
         check(`${label}: typing returns to the input`, win.gURLBar.focused && win.gURLBar.value === "q" && win.gURLBar.view.selectedRowIndex === -1, { value: win.gURLBar.value, selected: win.gURLBar.view.selectedRowIndex });
-        check(`${label}: previous tab stays first while typing`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab");
+        check(`${label}: typing hides the pinned previous-tab option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
         if (VISIBLE) {
           win.windowUtils.sendNativeKeyEvent(0, 125, 0, "", "");
           await wait(() => win.gURLBar.view.selectedRowIndex >= 0, `${label} native arrow selected a result`);
@@ -523,6 +523,15 @@ async function phaseOne(mods) {
         }
         await win.gURLBar.lastQueryContextPromise;
         check(`${label}: typing after row navigation preserves the draft`, win.gURLBar.value === "qz" && win.gURLBar.view.selectedRowIndex === -1, win.gURLBar.value);
+        check(`${label}: row navigation keeps the pinned option hidden while typing`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+        await win.gURLBar.search("");
+        await win.gURLBar.lastQueryContextPromise;
+        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab", `${label} previous tab restored after clearing`);
+        check(`${label}: clearing the input restores the pinned previous-tab option`, win.gURLBar.value === "" && win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab");
+        typeCharacter(win, " ");
+        await win.gURLBar.lastQueryContextPromise;
+        await wait(() => !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"), `${label} whitespace hides previous tab`);
+        check(`${label}: whitespace also hides the pinned option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
         const target = url(`${label}-typed`);
         await win.gURLBar.search(target);
         await win.gURLBar.lastQueryContextPromise;
@@ -548,6 +557,127 @@ async function phaseOne(mods) {
     } finally {
       win.close();
       await wait(() => win.closed, "previous-tab little window closed");
+    }
+  });
+
+  await scenario("clipboard links in both palettes", async () => {
+    const pref = "browser.urlbar.clipboard.featureGate";
+    const hadPref = Services.prefs.prefHasUserValue(pref);
+    const oldPref = Services.prefs.getBoolPref(pref, false);
+    // Also exercise deduplication when Zen's optional native provider is on.
+    Services.prefs.setBoolPref(pref, true);
+    const verify = async (win, label) => {
+      const restore = win.gBrowser.selectedTab;
+      const readClipboard = win.readFromClipboard;
+      const added = new Set();
+      let copied = "";
+      win.readFromClipboard = () => copied;
+      const close = async () => {
+        win.gURLBar._zenHandleUrlbarClose?.();
+        await wait(() => !win.gURLBar.hasAttribute("zen-newtab"), `${label} clipboard palette closed`);
+      };
+      const open = async () => {
+        // Async tab switching restores focus after the page has committed.
+        // Let that finish before focusing the palette in this test.
+        await wait(() => !win.gURLBar._gotTabSelect, `${label} tab-switch focus settled`);
+        runCommand(win, "cmd_newNavigatorTab");
+        await wait(() => win.gURLBar.view.isOpen, `${label} clipboard palette opened`);
+        await win.gURLBar.lastQueryContextPromise;
+      };
+      const pinned = () => win.gURLBar.view.visibleResults.filter(r =>
+        ["littlezen:clipboard", "littlezen:previous-tab"].includes(r.commandId));
+      try {
+        copied = url(`${label}-clipboard`);
+        if (label === "little") {
+          Services.prefs.setBoolPref(pref, false);
+          await open();
+          check("a single-page little window offers the clipboard link", pinned()[0]?.commandId === "littlezen:clipboard" && !pinned().some(r => r.commandId === "littlezen:previous-tab"));
+          await close();
+          Services.prefs.setBoolPref(pref, true);
+        }
+        const first = win.gBrowser.addTrustedTab(url(`${label}-clipboard-previous`));
+        const second = win.gBrowser.addTrustedTab(url(`${label}-clipboard-current`));
+        added.add(first); added.add(second);
+        win.gBrowser.selectedTab = first;
+        await wait(() => first.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-clipboard-previous`), `${label} clipboard previous page loaded`);
+        const firstDocument = documentId(first.linkedBrowser);
+        win.gBrowser.selectedTab = second;
+        await wait(() => second.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-clipboard-current`) && !second.linkedBrowser.webProgress.isLoadingDocument, `${label} clipboard current page loaded`);
+
+        await open();
+        const result = win.gURLBar.view.visibleResults[0];
+        const clipboardRow = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === result);
+        check(`${label}: clipboard link is first and previous tab is second`, pinned()[0]?.commandId === "littlezen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "littlezen:previous-tab");
+        check(`${label}: clipboard row is selected with an empty input`, win.gURLBar.view.selectedRowIndex === 0 && win.gURLBar.value === "");
+        check(`${label}: clipboard uses Zen's native URL row`, result.type === mods.UrlbarShared.RESULT_TYPE.URL && result.providerName === "UrlbarProviderClipboard" && result.payload.url === copied && result.payload.icon.endsWith("clipboard.svg"));
+        check(`${label}: native clipboard row shows its destination and action`, clipboardRow?.getAttribute("type") === "clipboard" && clipboardRow.querySelector(".urlbarView-title")?.textContent === copied && !!clipboardRow.querySelector(".urlbarView-action"));
+        await snapshot(win, resultPath(`clipboard-${label}.png`));
+        check(`${label}: native clipboard suggestions are not duplicated`, win.gURLBar.view.visibleResults.filter(r => r.providerName === "UrlbarProviderClipboard").length === 1);
+
+        typeCharacter(win, "q");
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: typing hides both pinned options`, pinned().length === 0 && win.gURLBar.value === "q");
+        await win.gURLBar.search("");
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: clearing restores clipboard first and previous tab second`, pinned()[0]?.commandId === "littlezen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "littlezen:previous-tab");
+        typeCharacter(win, " ");
+        await win.gURLBar.lastQueryContextPromise;
+        check(`${label}: whitespace hides both pinned options`, pinned().length === 0);
+        await close();
+        Services.prefs.setBoolPref(pref, false);
+
+        await open();
+        win.gURLBar.inputField.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 40, bubbles: true, cancelable: true }));
+        await wait(() => win.gURLBar.view.selectedRowIndex === 1, `${label} previous tab selected in second row`);
+        pressEnter(win);
+        await wait(() => win.gBrowser.selectedTab === first && !win.gURLBar.hasAttribute("zen-newtab"), `${label} second row switched tab`);
+        check(`${label}: second-row previous tab switches without reloading`, win.gBrowser.selectedTab === first && documentId(first.linkedBrowser) === firstDocument);
+
+        await open();
+        const shownLink = copied;
+        copied = url(`${label}-clipboard-changed`);
+        pressEnter(win);
+        await wait(() => win.gBrowser.currentURI.spec === shownLink && !win.gURLBar.hasAttribute("zen-newtab"), `${label} clipboard Enter navigated`);
+        added.add(win.gBrowser.selectedTab);
+        check(`${label}: Enter opens the displayed clipboard link`, win.gBrowser.currentURI.spec === shownLink);
+
+        await open();
+        check(`${label}: reopening refreshes the clipboard link`, pinned()[0]?.payload.url === copied);
+        const mouseResult = win.gURLBar.view.visibleResults[0];
+        const row = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === mouseResult);
+        const target = row.querySelector(".urlbarView-row-inner");
+        for (const type of ["mousedown", "mouseup"]) target.dispatchEvent(new win.MouseEvent(type, { button: 0, bubbles: true, cancelable: true }));
+        await wait(() => win.gBrowser.currentURI.spec === copied && !win.gURLBar.hasAttribute("zen-newtab"), `${label} clipboard click navigated`);
+        added.add(win.gBrowser.selectedTab);
+        check(`${label}: clicking opens the clipboard link`, win.gBrowser.currentURI.spec === copied);
+
+        for (const text of ["plain clipboard text", "javascript:alert(1)", "https://example.com/ https://example.org/"]) {
+          copied = text;
+          await open();
+          check(`${label}: non-link clipboard content keeps previous tab first (${text.startsWith("javascript:") ? "script" : text.startsWith("https:") ? "multiple links" : "text"})`, !pinned().some(r => r.commandId === "littlezen:clipboard") && pinned()[0]?.commandId === "littlezen:previous-tab");
+          await close();
+        }
+      } finally {
+        await close();
+        win.readFromClipboard = readClipboard;
+        win.gBrowser.selectedTab = restore;
+        for (const tab of added) if (tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
+      }
+    };
+    let little;
+    try {
+      await verify(main, "main");
+      little = await openLittle(url("clipboard-local"));
+      const mainTabs = urlsIn(main);
+      await verify(little, "little");
+      check("clipboard navigation stays in the little window", !little.closed && JSON.stringify(urlsIn(main)) === JSON.stringify(mainTabs));
+    } finally {
+      if (little && !little.closed) {
+        little.close();
+        await wait(() => little.closed, "clipboard little window closed");
+      }
+      if (hadPref) Services.prefs.setBoolPref(pref, oldPref);
+      else Services.prefs.clearUserPref(pref);
     }
   });
 
@@ -955,7 +1085,9 @@ async function phaseFour(mods) {
 }
 
 let started = false;
-const onReady = async () => {
+const onReady = async win => {
+  // Use fixtures rather than reading or changing the system clipboard.
+  win.readFromClipboard = () => "";
   if (started) {
     return;
   }
