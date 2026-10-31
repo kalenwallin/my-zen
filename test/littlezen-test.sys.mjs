@@ -443,11 +443,13 @@ async function phaseOne(mods) {
       const first = win.gBrowser.addTrustedTab(url(`${label}-first`));
       const second = win.gBrowser.addTrustedTab(url(`${label}-second`));
       let typedTab;
+      let duplicate;
       try {
         win.gBrowser.selectedTab = first;
         await wait(() => documentId(first.linkedBrowser) && first.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-first`), `${label} first page committed`);
         win.gBrowser.selectedTab = second;
         await wait(() => second.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-second`), `${label} second page committed`);
+        first.zenStaticLabel = "Pinned tab fixture";
         await save();
         const firstDocument = documentId(first.linkedBrowser);
         const count = win.gBrowser.tabs.length;
@@ -461,12 +463,45 @@ async function phaseOne(mods) {
         });
         check(`${label}: previous tab is first and selected`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0);
         check(`${label}: selection keeps the input empty`, win.gURLBar.value === "", win.gURLBar.value);
+        const result = win.gURLBar.view.visibleResults[0];
+        const row = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === result);
+        check(`${label}: previous tab uses the native tab-switch row`, result.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH && row?.getAttribute("type") === "switchtab");
+        check(`${label}: native row shows the page title and favicon`, result.payload.title === first.linkedBrowser.contentTitle && !!row?.querySelector(".urlbarView-title") && !!row?.querySelector(".urlbarView-favicon"));
+        check(`${label}: native row includes the standard Switch to Tab action`, !!row?.querySelector(".urlbarView-switchToTab"));
+        check(`${label}: native row includes Zen's switch arrow`, win.getComputedStyle(row.querySelector(".urlbarView-switchToTab"), "::after").content === '\"\"');
+        await IOUtils.writeJSON(resultPath(`previous-native-row-${label}.json`), { html: row.outerHTML, actionArrow: win.getComputedStyle(row.querySelector(".urlbarView-switchToTab"), "::after").content });
+        await snapshot(win, resultPath(`previous-native-${label}.png`));
         await save();
         if (!selected) return;
         if (VISIBLE) win.windowUtils.sendNativeKeyEvent(0, 36, 0, "\r", "\r");
         else pressEnter(win);
         await wait(() => win.gBrowser.selectedTab === first && !win.gURLBar.hasAttribute("zen-newtab"), `${label} switched to previous tab`);
         check(`${label}: Enter switches without loading or creating a tab`, win.gBrowser.selectedTab === first && documentId(first.linkedBrowser) === firstDocument && win.gBrowser.tabs.length === count);
+
+        const secondDocument = documentId(second.linkedBrowser);
+        runCommand(win, "cmd_newNavigatorTab");
+        await wait(() => win.gURLBar.view.visibleResults[0]?.payload.url === url(`${label}-second`), `${label} mouse target ready`);
+        const mouseResult = win.gURLBar.view.visibleResults[0];
+        const mouseRow = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === mouseResult);
+        const mouseTarget = mouseRow.querySelector(".urlbarView-row-inner");
+        for (const type of ["mousedown", "mouseup"]) mouseTarget.dispatchEvent(new win.MouseEvent(type, { button: 0, bubbles: true, cancelable: true }));
+        await wait(() => win.gBrowser.selectedTab === second && !win.gURLBar.hasAttribute("zen-newtab"), `${label} mouse switched tab`);
+        check(`${label}: clicking the native row switches without reloading`, win.gBrowser.selectedTab === second && documentId(second.linkedBrowser) === secondDocument && win.gBrowser.tabs.length === count);
+
+        duplicate = win.gBrowser.addTrustedTab(url(`${label}-first`));
+        win.gBrowser.selectedTab = duplicate;
+        await wait(() => duplicate.linkedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url(`${label}-first`), `${label} duplicate page committed`);
+        const duplicateDocument = documentId(duplicate.linkedBrowser);
+        win.gBrowser.selectedTab = second;
+        runCommand(win, "cmd_newNavigatorTab");
+        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.visibleResults[0]?.payload.url === url(`${label}-first`) && win.gURLBar.view.selectedRowIndex === 0, `${label} duplicate previous tab ready`);
+        pressEnter(win);
+        await wait(() => win.gBrowser.selectedTab === duplicate && !win.gURLBar.hasAttribute("zen-newtab"), `${label} exact duplicate tab selected`);
+        await IOUtils.writeJSON(resultPath(`previous-duplicate-${label}.json`), { expected: duplicate.id, first: first.id, selected: win.gBrowser.selectedTab.id, uri: win.gBrowser.currentURI.spec, palette: win.gURLBar.hasAttribute("zen-newtab") });
+        check(`${label}: identical URLs still switch to the exact previous tab`, win.gBrowser.selectedTab === duplicate && documentId(duplicate.linkedBrowser) === duplicateDocument);
+        win.gBrowser.selectedTab = second;
+        win.gBrowser.removeTab(duplicate, { animate: false });
+        duplicate = null;
 
         runCommand(win, "cmd_newNavigatorTab");
         await wait(() => win.gURLBar.view.selectedRowIndex === 0, `${label} reopened with a selection`);
@@ -499,7 +534,7 @@ async function phaseOne(mods) {
         win.gURLBar._zenHandleUrlbarClose?.();
         await wait(() => !win.gURLBar.hasAttribute("zen-newtab"), `${label} palette closed`);
         win.gBrowser.selectedTab = restore;
-        for (const tab of new Set([first, second, typedTab])) {
+        for (const tab of new Set([first, second, typedTab, duplicate])) {
           if (tab && tab !== restore && win.gBrowser.tabs.includes(tab)) win.gBrowser.removeTab(tab);
         }
       }
@@ -518,31 +553,73 @@ async function phaseOne(mods) {
 
   await scenario("compact palette toolbar", async () => {
     const compact = main.gZenCompactModeManager.preference;
+    const originalTab = main.gBrowser.selectedTab;
+    const prefNames = ["zen.view.compact.hide-toolbar", "zen.view.hide-window-controls", "zen.view.shift-down-site-on-hover", "zen.view.use-single-toolbar"];
+    const oldPrefs = prefNames.map(name => [name, Services.prefs.prefHasUserValue(name), Services.prefs.getBoolPref(name)]);
     let win;
+    let fixture;
     try {
+      for (const [name, value] of prefNames.map((name, i) => [name, i < 2])) Services.prefs.setBoolPref(name, value);
       main.gZenCompactModeManager.preference = true;
       await wait(() => main.gZenCompactModeManager.preference && !main.document.documentElement.hasAttribute("zen-compact-animating"), "compact mode enabled");
-      win = await openLittle(url("compact-palette"));
+      fixture = main.gBrowser.addTrustedTab(url("compact-palette&compact-scroll=main"));
+      main.gBrowser.selectedTab = fixture;
+      win = await openLittle(url("compact-palette&compact-scroll=little"));
       for (const [target, label] of [[main, "main"], [win, "little"]]) {
+        const browser = target.gBrowser.selectedBrowser;
+        const probe = () => {
+          const title = browser.contentTitle;
+          return title?.startsWith("Little Zen scroll probe ") ? JSON.parse(title.slice("Little Zen scroll probe ".length)) : null;
+        };
+        await wait(() => probe()?.current.y === 800, `${label} scrolled fixture ready`);
+        if (target.gURLBar.hasAttribute("zen-newtab")) runCommand(target, "cmd_newNavigatorTab");
+        const wrapper = target.document.getElementById("zen-appcontent-navbar-wrapper");
+        for (const attr of ["zen-has-hover", "has-popup-menu", "zen-compact-mode-active"]) target.gZenCompactModeManager._setElementExpandAttribute(wrapper, false, attr);
+        browser.focus();
+        await sleep(500);
+        const before = { top: browser.getBoundingClientRect().top, viewportHeight: browser.getBoundingClientRect().height, ...probe().current };
+        const started = Date.now();
+        const frames = [];
+        let sampling = true;
+        const sample = () => {
+          if (!sampling) return;
+          const rect = browser.getBoundingClientRect();
+          frames.push({ top: rect.top, height: rect.height });
+          target.requestAnimationFrame(sample);
+        };
+        sample();
         runCommand(target, "cmd_newNavigatorTab");
         await wait(() => target.gURLBar.view.isOpen && target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette opened`);
-        const wrapper = target.document.getElementById("zen-appcontent-navbar-wrapper");
-        wrapper.setAttribute("zen-has-hover", "true");
+        target.gZenCompactModeManager._setElementExpandAttribute(wrapper, true, "zen-has-hover");
+        await sleep(350);
         const navbar = target.document.getElementById("nav-bar");
         check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
         check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
         check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
         check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
         await snapshot(target, resultPath(`compact-${label}.png`));
+        target.gZenCompactModeManager._setElementExpandAttribute(wrapper, false, "zen-has-hover");
         runCommand(target, "cmd_newNavigatorTab");
         await wait(() => !target.gURLBar.hasAttribute("zen-newtab") && !target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette closed`);
         check(`${label}: closing restores normal toolbar styling`, target.getComputedStyle(navbar).visibility !== "hidden");
-        wrapper.removeAttribute("zen-has-hover");
+        target.gZenCompactModeManager._setElementExpandAttribute(wrapper, false, "zen-has-hover");
+        await sleep(500);
+        sampling = false;
+        const after = probe();
+        const changes = after.trace.filter(sample => sample.time >= started);
+        check(`${label}: toggling Cmd+T keeps the page viewport stationary`, frames.every(frame => Math.abs(frame.top - before.top) < 1 && Math.abs(frame.height - before.viewportHeight) < 1), { before, frames: frames.filter(frame => Math.abs(frame.top - before.top) >= 1 || Math.abs(frame.height - before.viewportHeight) >= 1).slice(0, 5) });
+        check(`${label}: toggling Cmd+T never scrolls or resizes the page`, [after.current, ...changes].every(sample => sample.x === before.x && sample.y === before.y && sample.height === before.height && sample.marker === before.marker), { before, after });
       }
     } finally {
       if (win && !win.closed) {
         win.close();
         await wait(() => win.closed, "compact little window closed");
+      }
+      if (fixture && !fixture.closing) main.gBrowser.removeTab(fixture, { animate: false });
+      main.gBrowser.selectedTab = originalTab;
+      for (const [name, hadValue, value] of oldPrefs) {
+        if (hadValue) Services.prefs.setBoolPref(name, value);
+        else Services.prefs.clearUserPref(name);
       }
       main.gZenCompactModeManager.preference = compact;
       await wait(() => main.gZenCompactModeManager.preference === compact && !main.document.documentElement.hasAttribute("zen-compact-animating"), "compact mode restored");

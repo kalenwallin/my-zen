@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.0
+// @version     0.6.2
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -26,6 +26,8 @@ ChromeUtils.defineESModuleGetters(lazy, {
   URILoadingHelper: "resource:///modules/URILoadingHelper.sys.mjs",
   UrlbarResult: "chrome://browser/content/urlbar/UrlbarResult.mjs",
   UrlbarShared: "chrome://browser/content/urlbar/UrlbarShared.mjs",
+  UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
+  UrlbarPrefs: "moz-src:///browser/components/urlbar/UrlbarPrefs.sys.mjs",
   ZenSessionStore: "resource:///modules/zen/ZenSessionManager.sys.mjs",
 });
 
@@ -166,6 +168,7 @@ function setUpPalette(win) {
   // A floating palette leaves its current tab underneath. Keep visit history
   // per window, including tabs in other spaces, to find a different last tab.
   const recentTabs = [];
+  const previousTabTargets = new WeakMap();
   let session = null;
   let opening = false;
   const tabs = () => [...new Set([
@@ -208,35 +211,23 @@ function setUpPalette(win) {
       session = { tab, mode: "initial", draft: "" };
       if (tab) {
         const result = new lazy.UrlbarResult({
-          type: lazy.UrlbarShared.RESULT_TYPE.DYNAMIC,
-          source: lazy.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS,
+          type: lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH,
+          source: lazy.UrlbarShared.RESULT_SOURCE.TABS,
           payload: {
-            title: "Switch to Tab",
-            suggestion: "Switch to Tab",
-            prettyName: tab.label || tab.linkedBrowser.currentURI.spec,
-            dynamicType: "zen-actions",
-            zenAction: true,
+            title: tab.linkedBrowser.contentTitle || tab.label || tab.linkedBrowser.currentURI.spec,
+            url: tab.linkedBrowser.currentURI.spec,
             icon: tab.image || "chrome://global/skin/icons/defaultFavicon.svg",
-            query: "",
-            shortcutContent: "",
-            zenCommand: () => {
-              if (!valid(tab)) return;
-              Promise.resolve(win.gZenWorkspaces?.switchTabIfNeeded(tab)).then(() => {
-                if (!win.closed && valid(tab)) {
-                  gBrowser.selectedTab = tab;
-                  tab.linkedBrowser.focus();
-                }
-              }).catch(e => console.error("[LittleZen] Previous tab:", e));
-            },
+            userContext: lazy.UrlbarUtils.getUserContextData(
+              lazy.UrlbarShared.normalizedUserContextId(tab.userContextId, lazy.PrivateBrowsingUtils.isWindowPrivate(win))
+            ),
+            ...(tab.group?.id ? { tabGroup: tab.group.id } : {}),
+            ...(lazy.UrlbarPrefs.get("secondaryActions.switchToTab")
+              ? { action: lazy.UrlbarUtils.createTabSwitchSecondaryAction(tab.userContextId) } : {}),
           },
         });
-        result.providerName = "ZenUrlbarProviderGlobalActions";
+        result.providerName = "UrlbarProviderOpenTabs";
         result.commandId = PREVIOUS_TAB_COMMAND;
-        // This result is inserted after the providers manager decorates rows.
-        const provider = lazy.ProvidersManager.getInstanceForSap("urlbar")
-          .getProvider(result.providerName);
-        result.payload.viewTemplate = provider.getViewTemplate(result);
-        result.payload.viewUpdate = provider.getViewUpdate(result);
+        previousTabTargets.set(result, tab);
         session.result = result;
       }
     }
@@ -244,6 +235,29 @@ function setUpPalette(win) {
   };
 
   const controller = bar.parentController;
+  // Use the native row, picker, modifiers and telemetry. Only resolve this
+  // row's switch to the exact local tab, including duplicate-URL pages.
+  // Little windows normally resolve a Switch to Tab URL by loading it locally.
+  let pickedPreviousTab = null;
+  const pickResult = bar.pickResult;
+  bar.pickResult = function (options) {
+    const previous = pickedPreviousTab;
+    pickedPreviousTab = previousTabTargets.get(options.result) ?? null;
+    try { return pickResult.call(this, options); }
+    finally { pickedPreviousTab = previous; }
+  };
+  const switchToTab = controller.switchToTab;
+  controller.switchToTab = function (...args) {
+    const tab = pickedPreviousTab;
+    if (!tab) return switchToTab.apply(this, args);
+    if (!valid(tab)) return undefined;
+    return Promise.resolve(win.gZenWorkspaces?.switchTabIfNeeded(tab)).then(() => {
+      if (!win.closed && valid(tab)) {
+        gBrowser.selectedTab = tab;
+        tab.linkedBrowser.focus();
+      }
+    }).catch(e => console.error("[LittleZen] Previous tab:", e));
+  };
   const startQuery = controller.startQuery;
   controller.startQuery = function (queryContext) {
     if (littleWindows.has(win)) paletteQueries.set(queryContext, win);
@@ -254,9 +268,12 @@ function setUpPalette(win) {
   const syncSelection = () => {
     const state = currentSession();
     if (!state || !view.isOpen || !view.visibleResults.length) return;
-    if (state.mode === "initial" && view.selectedRowIndex !== 0) {
-      view.selectedRowIndex = 0;
+    if (state.mode === "initial") {
+      if (view.selectedRowIndex !== 0) view.selectedRowIndex = 0;
       bar.inputField.value = state.draft;
+      // This is an automatic result selection, not edited URL text. Native
+      // tab-switch picking checks this even while we keep the draft empty.
+      bar.valueIsTyped = false;
     }
     if (state.mode === "input" && view.selectedRowIndex >= 0) {
       view.selectedRowIndex = -1;
@@ -303,7 +320,13 @@ function setUpPalette(win) {
       context.results = [...deferred, ...context.results].slice(0, context.maxResults);
     }
     if (state?.result && valid(state.tab)) {
-      context.results = [state.result, ...context.results].slice(0, context.maxResults);
+      const previous = state.result.payload;
+      context.results = [state.result, ...context.results.filter(result =>
+        result.type !== lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
+        result.payload.url !== previous.url ||
+        (result.payload.userContext?.id ?? 0) !== previous.userContext.id ||
+        (result.payload.tabGroup ?? "") !== (previous.tabGroup ?? "")
+      )].slice(0, context.maxResults);
     }
     const result = showResults.call(this, context);
     syncSelection();
@@ -350,13 +373,18 @@ function setUpPalette(win) {
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
     :root[little-zen-compact-palette] #zen-appcontent-navbar-wrapper {
-      height: var(--zen-element-separation, 0px) !important;
+      height: var(--little-zen-palette-toolbar-height, var(--zen-element-separation, 0px)) !important;
       min-height: 0 !important;
       overflow: visible !important;
       contain: none !important;
       transition: none !important;
     }
     :root[little-zen-compact-palette] #zen-appcontent-navbar-container { opacity: 1 !important; }
+    :root[little-zen-compact-palette] #tabbrowser-tabpanels .browserContainer {
+      --margin-top-fix: var(--little-zen-palette-page-margin, 0px) !important;
+      margin-top: var(--little-zen-palette-page-margin, 0px) !important;
+      transition: none !important;
+    }
     :root[little-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #little-zen-promote, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
       visibility: hidden !important;
       pointer-events: none !important;
@@ -370,11 +398,24 @@ function setUpPalette(win) {
     }
   `;
   root.appendChild(style);
+  const isCompact = () => root.getAttribute("zen-compact-mode") === "true" ||
+    (littleWindows.has(win) && Services.prefs.getBoolPref("zen.view.compact.enable-at-startup", false));
+  const freezeToolbarLayout = () => {
+    const wrapper = document.getElementById("zen-appcontent-navbar-wrapper");
+    const container = gBrowser.selectedBrowser?.closest(".browserContainer");
+    if (wrapper) root.style.setProperty("--little-zen-palette-toolbar-height", win.getComputedStyle(wrapper).height);
+    if (container) root.style.setProperty("--little-zen-palette-page-margin", win.getComputedStyle(container).marginTop);
+    root.setAttribute("little-zen-compact-palette", "");
+  };
   const syncToolbar = () => {
     currentSession();
-    const compact = root.getAttribute("zen-compact-mode") === "true" ||
-      (littleWindows.has(win) && Services.prefs.getBoolPref("zen.view.compact.enable-at-startup", false));
-    root.toggleAttribute("little-zen-compact-palette", compact && bar.hasAttribute("zen-newtab"));
+    if (isCompact() && bar.hasAttribute("zen-newtab")) {
+      if (!root.hasAttribute("little-zen-compact-palette")) freezeToolbarLayout();
+    } else {
+      root.removeAttribute("little-zen-compact-palette");
+      root.style.removeProperty("--little-zen-palette-toolbar-height");
+      root.style.removeProperty("--little-zen-palette-page-margin");
+    }
   };
   const observer = new win.MutationObserver(syncToolbar);
   observer.observe(bar, { attributes: true, attributeFilter: ["zen-newtab"] });
@@ -388,7 +429,11 @@ function setUpPalette(win) {
   const handleNewTab = win.gZenUIManager.handleNewTab;
   win.gZenUIManager.handleNewTab = function (...args) {
     const wasOpen = bar.hasAttribute("zen-newtab");
+    if (!wasOpen) session = null;
     opening = !wasOpen;
+    // Pin both the toolbar and its page-offset compensation before Zen can
+    // focus the bar or force layout while opening the palette.
+    if (!wasOpen && isCompact()) freezeToolbarLayout();
     try {
       const result = handleNewTab.apply(this, args);
       if (!wasOpen && bar.hasAttribute("zen-newtab")) {
@@ -403,6 +448,7 @@ function setUpPalette(win) {
       return result;
     } finally {
       opening = false;
+      syncToolbar();
     }
   };
   syncToolbar();
