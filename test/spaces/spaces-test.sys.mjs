@@ -119,6 +119,48 @@ async function phaseOne(main) {
   check("new-window palette input is editable", !third.gURLBar.readOnly);
   const { UrlbarShared } = ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs");
   const isTabSwitch = result => result.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH || result.commandId?.startsWith("littlezen:deferred-tab:");
+  const localTarget = await verifyPage(third, ids[1][0], "space-1-pin-0");
+  const localDocument = localTarget.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId;
+  await verifyPage(third, ids[1][1], "space-1-pin-1");
+  const remoteTarget = main.document.getElementById(ids[3][0]);
+  const localLabel = localTarget.zenStaticLabel;
+  const remoteLabel = remoteTarget.zenStaticLabel;
+  const queryTitle = "lz local title";
+  const searchTitle = async () => {
+    await third.gURLBar.search("LZ local TITLE");
+    await third.gURLBar.lastQueryContextPromise;
+  };
+  try {
+    localTarget.zenStaticLabel = `${queryTitle} current`;
+    remoteTarget.zenStaticLabel = queryTitle;
+    ZenWindowSync.on_ZenTabLabelChanged({ target: remoteTarget });
+    if (!third.gURLBar.hasAttribute("zen-newtab")) third.document.getElementById("cmd_newNavigatorTab").doCommand();
+    await searchTitle();
+    const preferred = third.gURLBar.view.visibleResults;
+    check("a current-space sidebar title beats an exact title in an unopened space", preferred[0]?.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH && preferred[0].payload.title === `${queryTitle} current` && preferred[0].payload.url === page("space-1-pin-0"), preferred.map(r => ({ id: r.commandId, title: r.payload.title, prettyName: r.payload.prettyName })));
+    check("title matching keeps one tab row and the fresh-page choice", preferred.filter(isTabSwitch).length === 1 && preferred.some(r => r.heuristic));
+    check("ranking current-space titles leaves other spaces unopened", !third.document.getElementById(ids[3][0]));
+    await IOUtils.writeJSON(path("current-space-title.json"), preferred.map(r => ({ id: r.commandId, title: r.payload.title, url: r.payload.url })));
+    for (const type of ["keydown", "keyup"]) third.gURLBar.inputField.dispatchEvent(new third.KeyboardEvent(type, { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    await wait(() => third.gBrowser.selectedTab === localTarget && !third.gURLBar.hasAttribute("zen-newtab"), "Enter selected the current-space title match");
+    check("Enter switches to the current-space title without reloading or changing space", third.gZenWorkspaces.activeWorkspace === spaces[1] && localTarget.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId === localDocument);
+    third.document.getElementById("cmd_newNavigatorTab").doCommand();
+    await searchTitle();
+    check("the selected tab is excluded so another space remains a fallback", third.gURLBar.view.visibleResults[0]?.commandId === `littlezen:deferred-tab:${ids[3][0]}`);
+    third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.TABS };
+    await searchTitle();
+    check("explicit tab search retains the matching unopened-space title", third.gURLBar.view.visibleResults.some(r => r.commandId === `littlezen:deferred-tab:${ids[3][0]}`));
+  } finally {
+    third.gURLBar.searchMode = null;
+    localTarget.zenStaticLabel = localLabel;
+    remoteTarget.zenStaticLabel = remoteLabel;
+    ZenWindowSync.on_ZenTabLabelChanged({ target: remoteTarget });
+    third.gURLBar._zenHandleUrlbarClose?.();
+    await third.gZenWorkspaces.switchTabIfNeeded(third.document.getElementById(ids[1][1]));
+    await wait(() => !third.gURLBar._gotTabSelect && !third.gURLBar.hasAttribute("zen-newtab"), "title test selection settled");
+    third.document.getElementById("cmd_newNavigatorTab").doCommand();
+    await wait(() => third.gURLBar.view.isOpen && third.gURLBar.hasAttribute("zen-newtab"), "palette reopened after title search");
+  }
   const maxResultsPref = "browser.urlbar.maxRichResults";
   const hadMaxResults = Services.prefs.prefHasUserValue(maxResultsPref);
   const oldMaxResults = Services.prefs.getIntPref(maxResultsPref);
@@ -129,7 +171,8 @@ async function phaseOne(main) {
     const limited = third.gURLBar.view.visibleResults;
     await IOUtils.writeJSON(path("single-deferred-match.json"), limited.map(r => ({ id: r.commandId, type: r.type, heuristic: r.heuristic, url: r.payload.url })));
     check("many deferred and native matches leave only one Switch to Tab row", limited.filter(isTabSwitch).length === 1, limited.map(r => r.commandId));
-    check("deferred matches cannot push the fresh-page heuristic out of a short list", limited[0]?.commandId?.startsWith("littlezen:deferred-tab:") && limited[1]?.heuristic && limited.length <= 3);
+    check("current-space matches beat deferred matches in a short list", limited[0]?.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH && ids[1].some(id => third.document.getElementById(id)?.linkedBrowser.currentURI.spec === limited[0].payload.url));
+    check("tab matches cannot push the fresh-page heuristic out of a short list", limited[1]?.heuristic && limited.length <= 3);
     check("limiting results leaves unopened spaces deferred", !third.document.getElementById(ids[3][0]));
     third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.TABS };
     await third.gURLBar.search("space-");

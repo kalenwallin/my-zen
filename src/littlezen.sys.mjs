@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.7
+// @version     0.6.8
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -35,6 +35,7 @@ const ENABLED_PREF = "littlezen.enabled";
 const SESSION_MARK = "littleZen";
 const MOST_RECENT_SPACE = "most-recent-space";
 const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
+const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
 const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
@@ -169,7 +170,7 @@ function setUpPalette(win) {
   // A floating palette leaves its current tab underneath. Keep visit history
   // per window, including tabs in other spaces, to find a different last tab.
   const recentTabs = [];
-  const previousTabTargets = new WeakMap();
+  const tabTargets = new WeakMap();
   let session = null;
   let opening = false;
   const tabs = () => [...new Set([
@@ -181,6 +182,31 @@ function setUpPalette(win) {
     !tab.hasAttribute("zen-empty-tab");
   const isTabSwitch = result => result?.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
     result?.commandId?.startsWith("littlezen:deferred-tab:");
+  const matchesTab = (result, tab) =>
+    result.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH &&
+    tab.linkedBrowser.currentURI.spec === result.payload.url &&
+    (tab.userContextId ?? 0) === (result.payload.userContext?.id ?? 0) &&
+    (tab.group?.id ?? "") === (result.payload.tabGroup ?? "");
+  const tabResult = (tab, title = tab.linkedBrowser.contentTitle || tab.label || tab.linkedBrowser.currentURI.spec) => {
+    const result = new lazy.UrlbarResult({
+      type: lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH,
+      source: lazy.UrlbarShared.RESULT_SOURCE.TABS,
+      payload: {
+        title,
+        url: tab.linkedBrowser.currentURI.spec,
+        icon: tab.image || "chrome://global/skin/icons/defaultFavicon.svg",
+        userContext: lazy.UrlbarUtils.getUserContextData(
+          lazy.UrlbarShared.normalizedUserContextId(tab.userContextId, lazy.PrivateBrowsingUtils.isWindowPrivate(win))
+        ),
+        ...(tab.group?.id ? { tabGroup: tab.group.id } : {}),
+        ...(lazy.UrlbarPrefs.get("secondaryActions.switchToTab")
+          ? { action: lazy.UrlbarUtils.createTabSwitchSecondaryAction(tab.userContextId) } : {}),
+      },
+    });
+    result.providerName = "UrlbarProviderOpenTabs";
+    tabTargets.set(result, tab);
+    return result;
+  };
   const remember = () => {
     const tab = gBrowser.selectedTab;
     if (valid(tab)) {
@@ -232,24 +258,8 @@ function setUpPalette(win) {
         session.clipboardResult = result;
       }
       if (tab) {
-        const result = new lazy.UrlbarResult({
-          type: lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH,
-          source: lazy.UrlbarShared.RESULT_SOURCE.TABS,
-          payload: {
-            title: tab.linkedBrowser.contentTitle || tab.label || tab.linkedBrowser.currentURI.spec,
-            url: tab.linkedBrowser.currentURI.spec,
-            icon: tab.image || "chrome://global/skin/icons/defaultFavicon.svg",
-            userContext: lazy.UrlbarUtils.getUserContextData(
-              lazy.UrlbarShared.normalizedUserContextId(tab.userContextId, lazy.PrivateBrowsingUtils.isWindowPrivate(win))
-            ),
-            ...(tab.group?.id ? { tabGroup: tab.group.id } : {}),
-            ...(lazy.UrlbarPrefs.get("secondaryActions.switchToTab")
-              ? { action: lazy.UrlbarUtils.createTabSwitchSecondaryAction(tab.userContextId) } : {}),
-          },
-        });
-        result.providerName = "UrlbarProviderOpenTabs";
+        const result = tabResult(tab);
         result.commandId = PREVIOUS_TAB_COMMAND;
-        previousTabTargets.set(result, tab);
         session.result = result;
       }
     }
@@ -260,23 +270,21 @@ function setUpPalette(win) {
   // Use the native row, picker, modifiers and telemetry. Only resolve this
   // row's switch to the exact local tab, including duplicate-URL pages. Also
   // reuse an existing little-window page when an ordinary tab result matches.
-  let pickedPreviousTab = null;
+  let pickedTab = null;
   const pickResult = bar.pickResult;
   bar.pickResult = function (options) {
-    const previous = pickedPreviousTab;
+    const previous = pickedTab;
     const result = options.result;
-    pickedPreviousTab = previousTabTargets.get(result) ?? (
+    pickedTab = tabTargets.get(result) ?? (
       littleWindows.has(win) && result.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH
-        ? tabs().find(tab => valid(tab) && tab.linkedBrowser.currentURI.spec === result.payload.url &&
-          (tab.userContextId ?? 0) === (result.payload.userContext?.id ?? 0) &&
-          (tab.group?.id ?? "") === (result.payload.tabGroup ?? "")) : null
+        ? tabs().find(tab => valid(tab) && matchesTab(result, tab)) : null
     );
     try { return pickResult.call(this, options); }
-    finally { pickedPreviousTab = previous; }
+    finally { pickedTab = previous; }
   };
   const switchToTab = controller.switchToTab;
   controller.switchToTab = function (...args) {
-    const tab = pickedPreviousTab;
+    const tab = pickedTab;
     if (!tab) return switchToTab.apply(this, args);
     if (!valid(tab)) return undefined;
     return Promise.resolve(win.gZenWorkspaces?.switchTabIfNeeded(tab)).then(() => {
@@ -326,6 +334,7 @@ function setUpPalette(win) {
     const state = currentSession();
     context.results = context.results.filter(
       result => result.commandId !== PREVIOUS_TAB_COMMAND && result.commandId !== CLIPBOARD_COMMAND &&
+        result.commandId !== CURRENT_SPACE_TAB_COMMAND &&
         !result.commandId?.startsWith("littlezen:deferred-tab:")
     );
     const query = context.searchString.trim().toLocaleLowerCase();
@@ -362,10 +371,32 @@ function setUpPalette(win) {
       context.results = [...deferred, ...context.results];
     }
     if (state && query && !context.searchMode) {
-      // Keep Zen's order within each group, favoring existing tabs over new
-      // navigations, history completions and search suggestions.
+      const activeSpace = win.gZenWorkspaces?.activeWorkspace;
+      const localTabs = tabs().filter(tab => !tab.closing && tab !== gBrowser.selectedTab &&
+        !tab.hasAttribute("zen-empty-tab") && (tab.zenEssential ||
+          !tab.getAttribute("zen-workspace-id") || tab.getAttribute("zen-workspace-id") === activeSpace));
+      const words = query.split(/\s+/);
+      const titleMatches = localTabs.filter(tab => {
+        const title = (tab.zenStaticLabel || tab.label || tab.linkedBrowser.contentTitle || "").toLocaleLowerCase();
+        return words.every(word => title.includes(word));
+      });
+      // A renamed sidebar title may be absent from Places or cut off by the
+      // native result limit. Find it directly, then retain its exact local tab
+      // so a duplicate URL in another space cannot steal the switch.
+      const nativeMatch = context.results.find(result => titleMatches.some(tab => matchesTab(result, tab)));
+      const target = titleMatches.find(tab => nativeMatch && matchesTab(nativeMatch, tab)) ?? titleMatches[0];
+      if (target) {
+        const preferred = tabResult(target, target.zenStaticLabel || target.label || target.linkedBrowser.contentTitle || target.linkedBrowser.currentURI.spec);
+        preferred.commandId = CURRENT_SPACE_TAB_COMMAND;
+        context.results.unshift(preferred);
+      }
+      const inSpace = result => localTabs.some(tab => matchesTab(result, tab));
+      // Preserve native ordering within each group, with current-space titles
+      // first, then other current-space matches, then tabs from other spaces.
+      const tabMatches = context.results.filter(isTabSwitch);
       context.results = [
-        ...context.results.filter(isTabSwitch),
+        ...tabMatches.filter(inSpace),
+        ...tabMatches.filter(result => !inSpace(result)),
         ...context.results.filter(result => !isTabSwitch(result)),
       ];
     }
