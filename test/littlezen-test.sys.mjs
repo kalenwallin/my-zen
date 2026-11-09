@@ -242,6 +242,114 @@ function harness(mods) {
   return { sleep, wait, openLittle };
 }
 
+const PIN_IDS = [EXTENSION_ID, "littlezen-red@example.invalid", "littlezen-blue@example.invalid"];
+
+// Installs the test extension plus two more pins next to it. Zen's single
+// toolbar only lays out pins consistently when they arrive together.
+async function installPins(mods, win) {
+  const install = async dir => {
+    const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+    file.initWithPath(dir);
+    return mods.AddonManager.installTemporaryAddon(file);
+  };
+  const addons = [];
+  if (!win.WebExtensionPolicy.getByID(EXTENSION_ID)) {
+    addons.push(await install(PathUtils.join(PathUtils.profileDir, "littlezen-test-extension")));
+  }
+  for (const id of PIN_IDS.slice(1)) {
+    if (win.WebExtensionPolicy.getByID(id)) continue;
+    const color = id.split(/[-@]/)[1];
+    const dir = PathUtils.join(PathUtils.profileDir, `pinned-${color}`);
+    await IOUtils.makeDirectory(dir, { ignoreExisting: true });
+    await IOUtils.writeJSON(PathUtils.join(dir, "manifest.json"), {
+      manifest_version: 2,
+      name: `Little Zen ${color} pin`,
+      version: "1.0",
+      browser_specific_settings: { gecko: { id } },
+      browser_action: { default_title: `${color} pin`, default_area: "navbar", default_icon: "icon.svg" },
+    });
+    await IOUtils.writeUTF8(PathUtils.join(dir, "icon.svg"),
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="${color}"/></svg>`);
+    addons.push(await install(dir));
+  }
+  return addons;
+}
+
+// Real mouse input drags the pins, so pointer capture, clicks and commands
+// behave natively.
+async function pinTools(mods, wait, main) {
+  const CUI = main.CustomizableUI;
+  await installPins(mods, main);
+  const widgets = PIN_IDS.map(id =>
+    main.gUnifiedExtensions.browserActionFor(main.WebExtensionPolicy.getByID(id)).widget.id);
+  const nodeIn = (win, widget) => CUI.getWidget(widget).forWindow(win).node;
+  const pinned = () => CUI.getWidgetIdsInArea("nav-bar").filter(id => widgets.includes(id));
+  // Our pins in the same container as this one, in the order shown.
+  const shown = (win, widget) =>
+    [...nodeIn(win, widget).parentNode.children].map(node => node.id).filter(id => widgets.includes(id));
+  const settled = win => widgets.every(widget => !nodeIn(win, widget).style.transform && !nodeIn(win, widget).style.transition);
+  await wait(() => widgets.slice(1).every(widget => nodeIn(main, widget).getBoundingClientRect().width > 0) &&
+    shown(main, widgets[1]).includes(widgets[2]), "new pins shown together");
+
+  // Count commands at the buttons and stop them there, so no popup opens.
+  let commands = 0;
+  const counted = new WeakSet();
+  const countCommands = win => {
+    for (const widget of widgets) {
+      const button = nodeIn(win, widget).querySelector(".unified-extensions-item-action-button");
+      if (counted.has(button)) continue;
+      counted.add(button);
+      button.addEventListener("command", event => {
+        commands++;
+        event.stopPropagation();
+      });
+    }
+  };
+  countCommands(main);
+
+  const mouse = (win, element, x, y, type) => new Promise(resolve => {
+    const utils = win.windowUtils;
+    const message = {
+      down: utils.NATIVE_MOUSE_MESSAGE_BUTTON_DOWN,
+      move: utils.NATIVE_MOUSE_MESSAGE_MOVE,
+      up: utils.NATIVE_MOUSE_MESSAGE_BUTTON_UP,
+    }[type];
+    // Headless widgets may never call back, so don't wait on them forever.
+    mods.setTimeout(resolve, 150);
+    utils.sendNativeMouseEvent((win.mozInnerScreenX + x) * win.devicePixelRatio,
+      (win.mozInnerScreenY + y) * win.devicePixelRatio, message, 0, 0, element, { observe: resolve });
+  });
+  const center = element => {
+    const rect = element.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  const click = async (win, widget) => {
+    const node = nodeIn(win, widget);
+    const [x, y] = center(node);
+    await mouse(win, node, x, y, "move");
+    await mouse(win, node, x, y, "down");
+    await mouse(win, node, x, y, "up");
+  };
+  const drag = async (win, widget, target, { cancel = false, during } = {}) => {
+    const node = nodeIn(win, widget);
+    const [x0, y0] = center(node);
+    const [x1, y1] = center(nodeIn(win, target));
+    await mouse(win, node, x0, y0, "move");
+    await mouse(win, node, x0, y0, "down");
+    for (let step = 1; step <= 8; step++) {
+      await mouse(win, node, x0 + (x1 - x0) * step / 8, y0 + (y1 - y0) * step / 8, "move");
+    }
+    await during?.();
+    if (cancel) {
+      win.document.documentElement.dispatchEvent(
+        new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    }
+    await mouse(win, node, x1, y1, "up");
+    await wait(() => settled(win), "pinned buttons settled");
+  };
+  return { widgets, nodeIn, pinned, shown, click, drag, countCommands, commands: () => commands };
+}
+
 async function phaseOne(mods) {
   const {
     BrowserWindowTracker,
@@ -286,10 +394,8 @@ async function phaseOne(mods) {
   });
 
   await scenario("load test extension", async () => {
-    const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-    file.initWithPath(PathUtils.join(PathUtils.profileDir, "littlezen-test-extension"));
-    const addon = await mods.AddonManager.installTemporaryAddon(file);
-    check("test extension is active in the throwaway profile", addon.isActive && addon.temporarilyInstalled);
+    const [addon] = await installPins(mods, main);
+    check("test extension is active in the throwaway profile", addon.id === EXTENSION_ID && addon.isActive && addon.temporarilyInstalled);
   });
 
   let little;
@@ -1006,6 +1112,73 @@ async function phaseOne(mods) {
     }
   });
 
+  await scenario("pinned extension order", async () => {
+    const pins = await pinTools(mods, wait, main);
+    const { widgets, nodeIn, pinned, shown, click, drag, commands } = pins;
+    // Zen's single toolbar can split pins between the address bar and the
+    // sidebar. The two new pins share a container, so drag within that one.
+    const group = () => shown(main, widgets[1]);
+    check("the main window shows pins in pinned order", widgets.every(widget =>
+      shown(main, widget).join() === pinned().filter(id => shown(main, widget).includes(id)).join()),
+    widgets.map(widget => shown(main, widget)));
+    await click(main, widgets[1]);
+    await wait(() => commands() === 1, "plain click ran the extension");
+    check("a plain click still runs a pinned extension", commands() === 1, commands());
+
+    let before = pinned();
+    let ids = group();
+    let following = false;
+    await drag(main, ids[0], ids.at(-1), {
+      during: async () => {
+        following = nodeIn(main, ids[0]).hasAttribute("little-zen-dragging") &&
+          ids.slice(1).every(id => nodeIn(main, id).style.transform);
+        await snapshot(main, resultPath("pinned-order-dragging.png"));
+      },
+    });
+    const expected = before.filter(id => id !== ids[0]);
+    expected.splice(expected.indexOf(ids.at(-1)) + 1, 0, ids[0]);
+    check("the dragged pin follows the pointer and the others make room", following);
+    check("dragging a pin to the end saves it last", pinned().join() === expected.join(), [before, pinned()]);
+    check("the main window shows the new order", group().join() === pinned().filter(id => group().includes(id)).join(), group());
+    check("dragging a pin doesn't run it", commands() === 1, commands());
+    await snapshot(main, resultPath("pinned-order.png"));
+
+    before = pinned();
+    ids = group();
+    await drag(main, ids.at(-1), ids[0], { cancel: true });
+    check("Escape cancels a pin drag", pinned().join() === before.join() && group().join() === ids.join(), pinned());
+    check("a cancelled drag doesn't run the pin", commands() === 1, commands());
+
+    const win = await openLittle(url("pinned-order"));
+    try {
+      pins.countCommands(win);
+      const button = win.document.getElementById("unified-extensions-button");
+      button.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      await wait(() => win.gUnifiedExtensions.panel.state === "open" &&
+        widgets.every(widget => nodeIn(win, widget).getBoundingClientRect().height > 0), "little window menu shows pins");
+      check("the little window menu shows pins in pinned order", shown(win, widgets[0]).join() === pinned().join(), [shown(win, widgets[0]), pinned()]);
+      before = pinned();
+      await drag(win, before[1], before[0]);
+      check("dragging in the little window menu saves the order", pinned().join() === [before[1], before[0], before[2]].join(), [before, pinned()]);
+      check("the little window menu shows the new order", shown(win, widgets[0]).join() === pinned().join() &&
+        widgets.every(widget => nodeIn(win, widget).closest("#overflowed-extensions-list")), shown(win, widgets[0]));
+      check("the main window follows the little window's order", group().join() === pinned().filter(id => group().includes(id)).join(), group());
+      check("the menu stays open after a pin drag", win.gUnifiedExtensions.panel.state === "open");
+      check("dragging in the menu doesn't run the pin", commands() === 1, commands());
+      await snapshot(win, resultPath("pinned-order-little.png"));
+      win.gUnifiedExtensions.panel.hidePopup();
+      await wait(() => win.gUnifiedExtensions.panel.state === "closed", "pinned order menu closed");
+
+      ids = group();
+      await drag(main, ids[0], ids[1]);
+      check("the little window menu follows the main window's order", shown(win, widgets[0]).join() === pinned().join() &&
+        widgets.every(widget => nodeIn(win, widget).closest("#overflowed-extensions-list")), [shown(win, widgets[0]), pinned()]);
+    } finally {
+      win.close();
+      await wait(() => win.closed, "pinned order window closed");
+    }
+  });
+
   await scenario("links stay in the window", async () => {
     const win = await openLittle(url("links"));
     const tabsBefore = urlsIn(main).length;
@@ -1168,6 +1341,9 @@ async function phaseThree(mods) {
   await main.gZenWorkspaces.promiseInitialized;
 
   await scenario("crash", async () => {
+    // Phase four starts with separate toolbars, where pins sit in the nav bar.
+    const prefs = PathUtils.join(PathUtils.profileDir, "user.js");
+    await IOUtils.writeUTF8(prefs, `${await IOUtils.readUTF8(prefs)}user_pref("zen.view.use-single-toolbar", false);\n`);
     await openLittle(url("crash-left-open"));
     // Long enough for the recovery file to pick up the window.
     await sleep(4000);
@@ -1182,7 +1358,7 @@ async function phaseThree(mods) {
 }
 
 async function phaseFour(mods) {
-  const { sleep } = harness(mods);
+  const { sleep, wait } = harness(mods);
   await sleep(7000);
 
   await scenario("after crash", async () => {
@@ -1190,6 +1366,34 @@ async function phaseFour(mods) {
     const urls = savedTabs(mods, windows).map(t => t.url);
     check("no little window comes back after a crash", windows.length === 1 && windows[0].toolbar.visible && !urls.includes(url("crash-left-open")), urls);
     check("main window tabs survive a crash", urls.includes(url("turned-off")), urls);
+  });
+
+  await scenario("pinned extensions in the nav bar", async () => {
+    const [main] = browserWindows();
+    check("separate toolbars are on", !Services.prefs.getBoolPref("zen.view.use-single-toolbar"));
+    const { widgets, nodeIn, pinned, shown, click, drag, commands } = await pinTools(mods, wait, main);
+    await wait(() => widgets.every(widget => nodeIn(main, widget).parentNode.id === "nav-bar-customization-target" &&
+      nodeIn(main, widget).getBoundingClientRect().width > 0), "pins shown in the nav bar");
+    check("the nav bar shows pins in pinned order", shown(main, widgets[0]).join() === pinned().join(), [shown(main, widgets[0]), pinned()]);
+    await click(main, widgets[0]);
+    await wait(() => commands() === 1, "plain click ran the nav bar extension");
+    check("a plain click still runs a nav bar pin", commands() === 1, commands());
+    const before = pinned();
+    await drag(main, before[2], before[0]);
+    check("dragging a nav bar pin saves the order", pinned().join() === [before[2], before[0], before[1]].join(), [before, pinned()]);
+    check("the nav bar shows the new order", shown(main, widgets[0]).join() === pinned().join(), shown(main, widgets[0]));
+    check("dragging a nav bar pin doesn't run it", commands() === 1, commands());
+    await snapshot(main, resultPath("pinned-order-nav-bar.png"));
+
+    Services.prefs.setBoolPref("littlezen.extensions.drag-reorder", false);
+    try {
+      const kept = pinned();
+      await drag(main, kept[0], kept[2]);
+      check("turning reordering off stops pin drags", pinned().join() === kept.join() &&
+        widgets.every(widget => !nodeIn(main, widget).hasAttribute("little-zen-dragging")), pinned());
+    } finally {
+      Services.prefs.clearUserPref("littlezen.extensions.drag-reorder");
+    }
   });
 }
 

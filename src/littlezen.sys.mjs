@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.8
+// @version     0.6.9
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import "./littlezen-performance.sys.mjs";
+import { sortPinned } from "./littlezen-extensions.sys.mjs";
 import { getDeferredTabs, restoreSpace } from "./littlezen-spaces.sys.mjs";
 
 const lazy = {};
@@ -764,10 +765,20 @@ function showExtensions(win) {
       list.appendChild(node);
       extensions._updateWidgetClassName(widget.id, true);
     }
+    sortPinned(list);
   };
   // Prepare anchors even if the first action comes from the palette or an
   // extension keyboard shortcut rather than opening the Extensions menu.
   overflowPinned();
+  // Pinning or reordering puts this window's button back in its hidden
+  // toolbar. Return it to the menu in the new pinned order.
+  const { CustomizableUI } = win;
+  const pinsChanged = id => {
+    if (CustomizableUI.isWebExtensionWidget(id)) overflowPinned();
+  };
+  const listener = { onWidgetAdded: pinsChanged, onWidgetMoved: pinsChanged };
+  CustomizableUI.addListener(listener);
+  win.addEventListener("unload", () => CustomizableUI.removeListener(listener), { once: true });
   const togglePanel = extensions.togglePanel;
   extensions.togglePanel = function (...args) {
     if (!args[2] || args[2] === this.panel) {
