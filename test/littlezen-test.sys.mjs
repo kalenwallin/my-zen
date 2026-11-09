@@ -527,9 +527,21 @@ async function phaseOne(mods) {
       const box = icon.getBoundingClientRect();
       return side === "left" ? box.left + parseFloat(style.paddingLeft) : box.right - parseFloat(style.paddingRight);
     };
-    const leftInset = iconEdge(close, "left");
-    const rightInset = win.innerWidth - iconEdge(doc.getElementById("PanelUI-menu-button"), "right");
-    check("x is as far from the left edge as the menu button is from the right", Math.abs(leftInset - rightInset) <= 2, [leftInset, rightInset]);
+    // The close icon's artwork has 1px more empty space than the menu's, so
+    // the icon boxes sit 1px apart when the drawn icons match.
+    const insets = () => [iconEdge(close, "left") + 1, win.innerWidth - iconEdge(doc.getElementById("PanelUI-menu-button"), "right")];
+    const matched = () => { const [left, right] = insets(); return Math.abs(left - right) <= 0.5; };
+    check("x is as far from the left edge as the menu button is from the right", matched(), insets());
+    const separation = "zen.theme.content-element-separation";
+    const defaultMargin = close.style.marginInlineStart;
+    Services.prefs.setIntPref(separation, 0);
+    try {
+      await wait(() => close.style.marginInlineStart !== defaultMargin, "x inset followed the spacing setting");
+      check("x keeps matching the menu button with no element separation", matched(), insets());
+    } finally {
+      Services.prefs.clearUserPref(separation);
+    }
+    await wait(() => close.style.marginInlineStart === defaultMargin, "x inset restored");
 
     // macOS moves the window from the URL. A press there only edits the
     // address once it turns out to be a click.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.7.5
+// @version     0.7.6
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -174,11 +174,40 @@ function addCloseButton(win) {
   button.setAttribute("tooltiptext", "Close");
   button.setAttribute("aria-label", "Close");
   button.setAttribute("image", "chrome://browser/skin/zen-icons/close.svg");
-  // Inset the × from the window's left edge as far as the ••• menu button is
-  // from the right edge.
-  button.style.marginInlineStart = "14px";
   button.addEventListener("command", () => win.BrowserCommands.tryToCloseWindow());
   document.getElementById("urlbar-container").before(button);
+  insetCloseButton(win, button);
+}
+
+// Inset the × from the toolbar's left edge as far as the ••• menu button is
+// from its right edge. That gap depends on Zen's layout and spacing settings,
+// so measure it, and again whenever the toolbar changes size.
+function insetCloseButton(win, button) {
+  const navbar = win.document.getElementById("nav-bar");
+  const iconEdge = (node, side) => {
+    const icon = node?.querySelector(".toolbarbutton-icon");
+    const box = icon?.getBoundingClientRect();
+    if (!box?.width) {
+      return null;
+    }
+    const style = win.getComputedStyle(icon);
+    return side === "left"
+      ? box.left + parseFloat(style.paddingLeft)
+      : box.right - parseFloat(style.paddingRight);
+  };
+  const update = () => {
+    const edges = navbar.parentElement.getBoundingClientRect();
+    const menu = iconEdge(win.document.getElementById("PanelUI-menu-button"), "right");
+    const close = iconEdge(button, "left");
+    if (menu === null || close === null) {
+      return;
+    }
+    const margin = parseFloat(win.getComputedStyle(button).marginInlineStart) || 0;
+    // The close icon's artwork has 1px more empty space than the menu's.
+    const inset = edges.right - menu - (close - margin - edges.left) - 1;
+    button.style.marginInlineStart = `${Math.max(0, Math.round(inset))}px`;
+  };
+  new win.ResizeObserver(update).observe(navbar);
 }
 
 // macOS moves the window from the URL but still sends the press, which would
