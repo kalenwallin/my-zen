@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.7.2
+// @version     0.7.5
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -137,7 +137,7 @@ function openLittleWindow(manager, uri, main) {
 
 // Popups keep the native title bar. Lift only that popup rule so the toolbar
 // takes its place, as in a normal window, and drop the native window controls
-// that would sit on top of it. The toolbar has its own instead, and the
+// that would sit on top of it. The toolbar has a close button instead, and the
 // window moves by dragging its URL while it isn't being edited.
 function hideTitlebar(win) {
   if (titlebarsHidden.has(win)) {
@@ -165,42 +165,20 @@ function hideTitlebar(win) {
   titlebarsHidden.add(win);
 }
 
-const WINDOW_BUTTONS = [
-  {
-    id: "little-zen-close",
-    label: "Close",
-    icon: "close.svg",
-    run: win => win.BrowserCommands.tryToCloseWindow(),
-  },
-  {
-    id: "little-zen-minimize",
-    label: "Minimize",
-    icon: "zoom-out.svg",
-    run: win => win.minimize(),
-  },
-  {
-    id: "little-zen-maximize",
-    label: "Maximize",
-    icon: "plus.svg",
-    run: win =>
-      win.windowState === win.STATE_MAXIMIZED ? win.restore() : win.maximize(),
-  },
-];
-
-// Toolbar buttons before the address bar, matching the ones after it.
-function addWindowButtons(win) {
+// A close button before the address bar, matching the buttons after it.
+function addCloseButton(win) {
   const { document } = win;
-  const urlbar = document.getElementById("urlbar-container");
-  for (const { id, label, icon, run } of WINDOW_BUTTONS) {
-    const button = document.createXULElement("toolbarbutton");
-    button.id = id;
-    button.className = "toolbarbutton-1 little-zen-window-button";
-    button.setAttribute("tooltiptext", label);
-    button.setAttribute("aria-label", label);
-    button.setAttribute("image", `chrome://browser/skin/zen-icons/${icon}`);
-    button.addEventListener("command", () => run(win));
-    urlbar.before(button);
-  }
+  const button = document.createXULElement("toolbarbutton");
+  button.id = "little-zen-close";
+  button.className = "toolbarbutton-1 little-zen-window-button";
+  button.setAttribute("tooltiptext", "Close");
+  button.setAttribute("aria-label", "Close");
+  button.setAttribute("image", "chrome://browser/skin/zen-icons/close.svg");
+  // Inset the × from the window's left edge as far as the ••• menu button is
+  // from the right edge.
+  button.style.marginInlineStart = "14px";
+  button.addEventListener("command", () => win.BrowserCommands.tryToCloseWindow());
+  document.getElementById("urlbar-container").before(button);
 }
 
 // macOS moves the window from the URL but still sends the press, which would
@@ -866,17 +844,21 @@ function scopeOpenLinkIn() {
 function showExtensions(win) {
   const extensions = win.gUnifiedExtensions;
   extensions.init();
-  const button = win.document.getElementById("unified-extensions-button");
-  // Popup chrome hides toolbar extras. Show this window's existing button
-  // without changing the profile's toolbar layout or visibility preference.
-  button.classList.remove("chromeclass-toolbar-additional");
-  button.style.setProperty("display", "flex", "important");
-  Object.defineProperty(extensions, "buttonAlwaysVisible", {
-    configurable: true,
-    value: true,
-  });
-  extensions.updateButtonVisibility();
-  win.document.getElementById("little-zen-promote").after(button);
+  // Zen opens the Extensions menu from its site button in the address bar.
+  // Only a profile that switched that off uses the toolbar button, which popup
+  // chrome hides. Show this window's button then, without changing the
+  // profile's toolbar layout or visibility preference.
+  const button = extensions.button;
+  if (button.id === "unified-extensions-button") {
+    button.classList.remove("chromeclass-toolbar-additional");
+    button.style.setProperty("display", "flex", "important");
+    Object.defineProperty(extensions, "buttonAlwaysVisible", {
+      configurable: true,
+      value: true,
+    });
+    extensions.updateButtonVisibility();
+    win.document.getElementById("little-zen-promote").after(button);
+  }
 
   const overflowPinned = () => {
     // Pinned buttons are hidden by popup chrome too. Use the same local DOM
@@ -958,7 +940,7 @@ function setUpLittleWindow(win) {
 
   // Last, so a Zen change to the window chrome can't stop the setup above.
   hideTitlebar(win);
-  addWindowButtons(win);
+  addCloseButton(win);
   moveWindowFromUrl(win);
 }
 

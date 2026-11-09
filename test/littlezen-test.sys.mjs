@@ -505,25 +505,31 @@ async function phaseOne(mods) {
     const win = await openLittle(url("controls"));
     const doc = win.document;
     const bar = win.gURLBar;
-    const ids = ["little-zen-close", "little-zen-minimize", "little-zen-maximize", "urlbar-container"];
+    const close = doc.getElementById("little-zen-close");
     check("the toolbar replaces the title bar", doc.documentElement.hasAttribute("customtitlebar"));
     check("native window controls are hidden", [...doc.querySelectorAll(".titlebar-buttonbox-container")]
       .every(node => win.getComputedStyle(node).display === "none"));
-    const boxes = ids.map(id => doc.getElementById(id).getBoundingClientRect());
-    check("x, minus and plus sit left of the address bar, in that order",
-      boxes.every((box, i) => box.width > 0 && (!i || box.left >= boxes[i - 1].right)),
-      boxes.map(box => [box.left, box.top, box.width]));
+    const closeBox = close.getBoundingClientRect();
+    const urlbarBox = doc.getElementById("urlbar-container").getBoundingClientRect();
+    check("x sits left of the address bar", closeBox.width > 0 && closeBox.right <= urlbarBox.left, [closeBox.left, closeBox.right, urlbarBox.left]);
+    check("x is the only window button", doc.querySelectorAll(".little-zen-window-button").length === 1);
     const promoteButton = doc.getElementById("little-zen-promote");
-    check("window buttons sit on the toolbar, outside the address bar",
-      ids.slice(0, 3).every(id => doc.getElementById(id).parentNode === promoteButton.parentNode && !bar.contains(doc.getElementById(id))));
+    check("x sits on the toolbar, outside the address bar", close.parentNode === promoteButton.parentNode && !bar.contains(close));
     const looks = button => {
       const icon = win.getComputedStyle(button.querySelector(".toolbarbutton-icon"));
       const box = button.getBoundingClientRect();
       return [box.top, box.width, box.height, icon.width, icon.height, icon.padding, icon.fill, icon.color, icon.backgroundColor].join(" ");
     };
-    const buttons = ids.slice(0, 3).map(id => doc.getElementById(id));
-    check("window buttons look like the buttons after the address bar",
-      buttons.every(button => looks(button) === looks(promoteButton)), [...buttons, promoteButton].map(looks));
+    check("x looks like the buttons after the address bar", looks(close) === looks(promoteButton), [close, promoteButton].map(looks));
+    const iconEdge = (button, side) => {
+      const icon = button.querySelector(".toolbarbutton-icon");
+      const style = win.getComputedStyle(icon);
+      const box = icon.getBoundingClientRect();
+      return side === "left" ? box.left + parseFloat(style.paddingLeft) : box.right - parseFloat(style.paddingRight);
+    };
+    const leftInset = iconEdge(close, "left");
+    const rightInset = win.innerWidth - iconEdge(doc.getElementById("PanelUI-menu-button"), "right");
+    check("x is as far from the left edge as the menu button is from the right", Math.abs(leftInset - rightInset) <= 2, [leftInset, rightInset]);
 
     // macOS moves the window from the URL. A press there only edits the
     // address once it turns out to be a click.
@@ -545,21 +551,11 @@ async function phaseOne(mods) {
     const field = bar.inputField;
     check("clicking the URL still edits it", bar.focused && field.selectionStart === 0 && field.selectionEnd === field.value.length,
       [bar.focused, field.selectionStart, field.selectionEnd, field.value.length]);
-    check("window buttons stay put while editing", buttons.every(button => button.getBoundingClientRect().width > 0));
+    check("x stays put while editing", close.getBoundingClientRect().width > 0);
     win.gBrowser.selectedBrowser.focus();
     await wait(() => !bar.focused, "address bar blurred");
 
-    doc.getElementById("little-zen-maximize").click();
-    await wait(() => win.windowState === win.STATE_MAXIMIZED, "plus maximized the window");
-    check("plus maximizes the window", win.windowState === win.STATE_MAXIMIZED, win.windowState);
-    doc.getElementById("little-zen-maximize").click();
-    await wait(() => win.windowState === win.STATE_NORMAL, "plus restored the window");
-    check("plus again restores it", win.windowState === win.STATE_NORMAL, win.windowState);
-    doc.getElementById("little-zen-minimize").click();
-    await wait(() => win.windowState === win.STATE_MINIMIZED, "minus minimized the window");
-    check("minus minimizes the window", win.windowState === win.STATE_MINIMIZED, win.windowState);
-    win.restore();
-    doc.getElementById("little-zen-close").click();
+    close.click();
     await wait(() => win.closed, "x closed the window");
     check("x closes the little window", win.closed);
   });
@@ -1014,7 +1010,7 @@ async function phaseOne(mods) {
         const navbar = target.document.getElementById("nav-bar");
         check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
         check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
-        if (target === win) check("little: compact palette also hides the window buttons", [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
+        if (target === win) check("little: compact palette also hides the close button", [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
         check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
         check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
         await snapshot(target, resultPath(`compact-${label}.png`));
@@ -1136,8 +1132,10 @@ async function phaseOne(mods) {
       const browser = win.gBrowser.selectedBrowser;
       await wait(() => browser.contentTitle === "Little Zen extension active", "content script ran in the little window");
       check("profile content scripts run in the little window", browser.contentTitle === "Little Zen extension active");
-      const button = win.document.getElementById("unified-extensions-button");
-      check("the Extensions button is visible", !button.hidden && button.getBoundingClientRect().width > 0 && win.getComputedStyle(button).visibility === "visible");
+      const button = win.gUnifiedExtensions.button;
+      check("the Extensions menu opens from the address bar's site button", button.id === "zen-site-data-icon-button" && win.gURLBar.contains(button) &&
+        !button.hidden && button.getBoundingClientRect().width > 0 && win.getComputedStyle(button).visibility === "visible", button.id);
+      check("no separate Extensions button sits on the toolbar", win.document.getElementById("unified-extensions-button").getBoundingClientRect().width === 0);
       const policy = win.WebExtensionPolicy.getByID(EXTENSION_ID);
       const action = win.gUnifiedExtensions.browserActionFor(policy);
       const mainNode = action.widget.forWindow(main).node;
@@ -1165,9 +1163,10 @@ async function phaseOne(mods) {
       }
       await wait(() => !win.gURLBar.hasAttribute("zen-newtab"), "extension palette dismissed");
 
-      button.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, button: 0 }));
       await wait(() => win.gUnifiedExtensions.panel.state === "open", "Extensions menu opened");
       check("pinned extensions appear in the little window menu", node.closest("#overflowed-extensions-list") && node.getBoundingClientRect().height > 0);
+      check("pinned extension popups anchor to the site button", node.getAttribute("cui-anchorid") === button.id, node.getAttribute("cui-anchorid"));
       check("main window extension pins stay in place", mainNode.parentNode === mainParent && !mainNode.hasAttribute("artificallyOverflowed"));
       await snapshot(win, resultPath("extensions.png"));
 
@@ -1227,8 +1226,7 @@ async function phaseOne(mods) {
     const win = await openLittle(url("pinned-order"));
     try {
       pins.countCommands(win);
-      const button = win.document.getElementById("unified-extensions-button");
-      button.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, button: 0 }));
+      win.gUnifiedExtensions.button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, button: 0 }));
       await wait(() => win.gUnifiedExtensions.panel.state === "open" &&
         widgets.every(widget => nodeIn(win, widget).getBoundingClientRect().height > 0), "little window menu shows pins");
       check("the little window menu shows pins in pinned order", shown(win, widgets[0]).join() === pinned().join(), [shown(win, widgets[0]), pinned()]);
