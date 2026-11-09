@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.7.6
+// @version     0.7.7
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -38,6 +38,7 @@ const MOST_RECENT_SPACE = "most-recent-space";
 const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
 const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
 const CLIPBOARD_COMMAND = "littlezen:clipboard";
+const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
 const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
@@ -698,6 +699,46 @@ function setUpPalette(win) {
   syncToolbar();
 }
 
+// Zen closes a tab when Back has no history left, but only while the tab
+// still has the owner that opened it. Firefox drops the owner once that tab
+// opens another, and tabs from the palette, other apps or a restored session
+// never have one. Close those too whenever Zen would land on another tab,
+// which is the most recently used one in the space by default. Pinned tabs,
+// Essentials and a space's last tab stay. Zen's preference turns all of it off.
+function closeTabsOnBack(win) {
+  const { gBrowser, gZenCommonActions: actions } = win;
+  const shouldClose = actions?.shouldCloseTabOnBack;
+  if (typeof shouldClose !== "function") {
+    console.error("[LittleZen] Back-to-close hook is gone, Back keeps Zen's rule");
+    return;
+  }
+  actions.shouldCloseTabOnBack = function (...args) {
+    if (shouldClose.apply(this, args)) return true;
+    const tab = gBrowser.selectedTab;
+    if (!Services.prefs.getBoolPref(CLOSE_ON_BACK_PREF, true) ||
+        tab.pinned || tab.hasAttribute("zen-empty-tab")) {
+      return false;
+    }
+    const next = gBrowser._findTabToBlurTo(tab);
+    return !!next && next !== tab && !next.hasAttribute("zen-empty-tab");
+  };
+  // Back is only enabled or disabled when the page changes, so look again now
+  // and whenever a tab opens, closes, or is pinned or unpinned.
+  let pending = false;
+  const refresh = () => {
+    if (pending) return;
+    pending = true;
+    win.setTimeout(() => {
+      pending = false;
+      if (!win.closed) win.UpdateBackForwardCommands(gBrowser.webNavigation);
+    });
+  };
+  for (const type of ["TabOpen", "TabClose", "TabPinned", "TabUnpinned"]) {
+    gBrowser.tabContainer.addEventListener(type, refresh);
+  }
+  refresh();
+}
+
 function limitPaletteProviders() {
   const manager = lazy.ProvidersManager.getInstanceForSap("urlbar");
 
@@ -1103,6 +1144,13 @@ function onWindowReady(win) {
     }, { once: true });
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
+  if (win.gBrowser) {
+    try {
+      closeTabsOnBack(win);
+    } catch (e) {
+      console.error("[LittleZen] Back-to-close setup failed:", e);
+    }
+  }
 }
 
 // This has to beat SessionStartup reading the session file.

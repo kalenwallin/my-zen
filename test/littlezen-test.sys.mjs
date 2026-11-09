@@ -214,6 +214,21 @@ function pressCommandO(win) {
   );
 }
 
+// A trusted ⌘← through the widget, so it reaches the focused page first and
+// then the window's key bindings, like a real key press. Works headless.
+function pressCommandLeft(win) {
+  const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
+  if (!tip.beginInputTransactionForTests(win)) {
+    throw new Error("No input transaction for ⌘←");
+  }
+  const meta = new win.KeyboardEvent("", { key: "Meta", code: "MetaLeft", keyCode: win.KeyboardEvent.DOM_VK_META });
+  const left = new win.KeyboardEvent("", { key: "ArrowLeft", code: "ArrowLeft", keyCode: win.KeyboardEvent.DOM_VK_LEFT });
+  tip.keydown(meta);
+  tip.keydown(left);
+  tip.keyup(left);
+  tip.keyup(meta);
+}
+
 function harness(mods) {
   const { littleWindows, setTimeout } = mods;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1261,6 +1276,102 @@ async function phaseOne(mods) {
     } finally {
       win.close();
       await wait(() => win.closed, "pinned order window closed");
+    }
+  });
+
+  await scenario("back closes tabs with no history", async () => {
+    const { gBrowser } = main;
+    const backDisabled = win => win.document.getElementById("Browser:Back").hasAttribute("disabled");
+    const committed = (tab, link) =>
+      tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link;
+    const select = async (win, tab, link) => {
+      win.gBrowser.selectedTab = tab;
+      await wait(() => committed(tab, link), `${link} committed`);
+      tab.linkedBrowser.focus();
+      // Distinct last-used times, so the previous tab is unambiguous.
+      await sleep(20);
+    };
+    const links = ["first", "second", "third"].map(name => url(`back-${name}`));
+    const restore = gBrowser.selectedTab;
+    const opened = links.map(link => gBrowser.addTrustedTab(link));
+    const [first, second, third] = opened;
+    let extra;
+    try {
+      // Zen already closes a tab that still has its owner. These have none,
+      // like tabs from the palette, other apps, or after the owner moved on.
+      for (const tab of opened) tab.owner = null;
+      // Visit third, first, then second: the tab used before second is first,
+      // not its neighbor third.
+      await select(main, third, links[2]);
+      await select(main, first, links[0]);
+      await select(main, second, links[1]);
+      await wait(() => !backDisabled(main), "back enabled on an ownerless tab");
+      check("back is enabled on an ownerless tab with no history",
+        !gBrowser.webNavigation.canGoBack && !second.owner && !backDisabled(main));
+      pressCommandLeft(main);
+      await wait(() => !gBrowser.tabs.includes(second), "command-left closed the tab");
+      check("command-left with no history closes the tab", !gBrowser.tabs.includes(second));
+      check("closing returns to the previously used tab, not the neighbor",
+        gBrowser.selectedTab === first, gBrowser.currentURI.spec);
+
+      first.linkedBrowser.focus();
+      loadInLittle(main, url("back-history"));
+      await wait(() => committed(first, url("back-history")) && gBrowser.webNavigation.canGoBack, "history entry added");
+      const count = gBrowser.tabs.length;
+      pressCommandLeft(main);
+      await wait(() => committed(first, links[0]), "command-left went back");
+      check("command-left with history goes back instead",
+        gBrowser.selectedTab === first && committed(first, links[0]) && gBrowser.tabs.length === count,
+        gBrowser.currentURI.spec);
+
+      extra = gBrowser.addTrustedTab(url("back-pinned"));
+      extra.owner = null;
+      await select(main, extra, url("back-pinned"));
+      gBrowser.pinTab(extra);
+      await wait(() => backDisabled(main), "back disabled once pinned");
+      pressCommandLeft(main);
+      await sleep(500);
+      check("command-left leaves a pinned tab open", gBrowser.tabs.includes(extra) && gBrowser.selectedTab === extra);
+      gBrowser.unpinTab(extra);
+      await wait(() => !backDisabled(main), "back enabled once unpinned");
+      check("unpinning makes the tab closable again", !backDisabled(main));
+
+      Services.prefs.setBoolPref("zen.tabs.close-on-back-with-no-history", false);
+      main.UpdateBackForwardCommands(gBrowser.webNavigation);
+      check("Zen's setting turns it off", backDisabled(main));
+      pressCommandLeft(main);
+      await sleep(500);
+      check("with Zen's setting off, command-left leaves the tab open", gBrowser.tabs.includes(extra));
+    } finally {
+      Services.prefs.clearUserPref("zen.tabs.close-on-back-with-no-history");
+      gBrowser.selectedTab = restore;
+      for (const tab of [...opened, extra]) {
+        if (tab && gBrowser.tabs.includes(tab)) gBrowser.removeTab(tab);
+      }
+    }
+
+    const win = await openLittle(url("back-little"));
+    const mainTabs = urlsIn(main).length;
+    try {
+      const only = win.gBrowser.selectedTab;
+      only.linkedBrowser.focus();
+      await wait(() => backDisabled(win), "nothing to go back to");
+      check("a little window's only page has nothing to go back to", backDisabled(win));
+      pressCommandLeft(win);
+      await sleep(500);
+      check("command-left leaves the only page and the window open", !win.closed && win.gBrowser.tabs.length === 1);
+
+      const other = win.gBrowser.addTrustedTab(url("back-little-other"), { inBackground: true });
+      await wait(() => !backDisabled(win), "a second page enables back");
+      check("opening another page enables back", !backDisabled(win) && win.gBrowser.selectedTab === only);
+      pressCommandLeft(win);
+      await wait(() => !win.gBrowser.tabs.includes(only), "command-left closed the little page");
+      check("command-left closes a little page and shows the other one",
+        !win.closed && win.gBrowser.selectedTab === other && win.gBrowser.tabs.length === 1, urlsIn(win));
+      check("closing a little page leaves the main window alone", urlsIn(main).length === mainTabs);
+    } finally {
+      win.close();
+      await wait(() => win.closed, "back little window closed");
     }
   });
 
