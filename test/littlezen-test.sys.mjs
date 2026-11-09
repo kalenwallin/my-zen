@@ -98,6 +98,17 @@ function externalOpen(link) {
     .handle(cmdLine);
 }
 
+// What macOS sends for a link clicked in another app: -url <link>, through
+// every command-line handler in name order, as nsCommandLine.run does.
+function appleEventOpen(link) {
+  const cmdLine = Cu.createCommandLine(["-url", link], null, Ci.nsICommandLine.STATE_REMOTE_EXPLICIT);
+  const handlers = [...Services.catMan.enumerateCategory("command-line-handler")]
+    .map(entry => [entry.entry, entry.value]).sort();
+  for (const [, contract] of handlers) {
+    Cc[contract].getService(Ci.nsICommandLineHandler).handle(cmdLine);
+  }
+}
+
 // A real second process handing over a link. Remoting is off in headless mode,
 // so this needs visible windows. Apps use Apple Events rather than this, but
 // both end up in handURIToExistingBrowser.
@@ -488,6 +499,69 @@ async function phaseOne(mods) {
       () => adopted.linkedBrowser.currentURI.spec === url("navigated-after-promote"),
       "navigation after promote"
     );
+  });
+
+  await scenario("window controls", async () => {
+    const win = await openLittle(url("controls"));
+    const doc = win.document;
+    const bar = win.gURLBar;
+    const ids = ["little-zen-close", "little-zen-minimize", "little-zen-maximize", "urlbar-container"];
+    check("the toolbar replaces the title bar", doc.documentElement.hasAttribute("customtitlebar"));
+    check("native window controls are hidden", [...doc.querySelectorAll(".titlebar-buttonbox-container")]
+      .every(node => win.getComputedStyle(node).display === "none"));
+    const boxes = ids.map(id => doc.getElementById(id).getBoundingClientRect());
+    check("x, minus and plus sit left of the address bar, in that order",
+      boxes.every((box, i) => box.width > 0 && (!i || box.left >= boxes[i - 1].right)),
+      boxes.map(box => [box.left, box.top, box.width]));
+    const promoteButton = doc.getElementById("little-zen-promote");
+    check("window buttons sit on the toolbar, outside the address bar",
+      ids.slice(0, 3).every(id => doc.getElementById(id).parentNode === promoteButton.parentNode && !bar.contains(doc.getElementById(id))));
+    const looks = button => {
+      const icon = win.getComputedStyle(button.querySelector(".toolbarbutton-icon"));
+      const box = button.getBoundingClientRect();
+      return [box.top, box.width, box.height, icon.width, icon.height, icon.padding, icon.fill, icon.color, icon.backgroundColor].join(" ");
+    };
+    const buttons = ids.slice(0, 3).map(id => doc.getElementById(id));
+    check("window buttons look like the buttons after the address bar",
+      buttons.every(button => looks(button) === looks(promoteButton)), [...buttons, promoteButton].map(looks));
+
+    // macOS moves the window from the URL. A press there only edits the
+    // address once it turns out to be a click.
+    const input = bar.inputField.getBoundingClientRect();
+    const press = (x, y) => win.synthesizeMouseEvent("mousedown", x, y, { button: 0, clickCount: 1 });
+    const release = (x, y) => win.synthesizeMouseEvent("mouseup", x, y, { button: 0, clickCount: 1 });
+    const [x, y] = [input.left + 40, input.top + input.height / 2];
+    const { screenX } = win;
+    press(x, y);
+    win.moveBy(60, 0);
+    await wait(() => win.screenX !== screenX, "little window moved");
+    release(x, y);
+    await sleep(500);
+    check("dragging the window by its URL leaves the address bar alone", !bar.focused && !bar.view.isOpen,
+      { focused: bar.focused, open: bar.view.isOpen });
+    press(x, y);
+    release(x, y);
+    await wait(() => bar.focused, "URL click focused the address bar");
+    const field = bar.inputField;
+    check("clicking the URL still edits it", bar.focused && field.selectionStart === 0 && field.selectionEnd === field.value.length,
+      [bar.focused, field.selectionStart, field.selectionEnd, field.value.length]);
+    check("window buttons stay put while editing", buttons.every(button => button.getBoundingClientRect().width > 0));
+    win.gBrowser.selectedBrowser.focus();
+    await wait(() => !bar.focused, "address bar blurred");
+
+    doc.getElementById("little-zen-maximize").click();
+    await wait(() => win.windowState === win.STATE_MAXIMIZED, "plus maximized the window");
+    check("plus maximizes the window", win.windowState === win.STATE_MAXIMIZED, win.windowState);
+    doc.getElementById("little-zen-maximize").click();
+    await wait(() => win.windowState === win.STATE_NORMAL, "plus restored the window");
+    check("plus again restores it", win.windowState === win.STATE_NORMAL, win.windowState);
+    doc.getElementById("little-zen-minimize").click();
+    await wait(() => win.windowState === win.STATE_MINIMIZED, "minus minimized the window");
+    check("minus minimizes the window", win.windowState === win.STATE_MINIMIZED, win.windowState);
+    win.restore();
+    doc.getElementById("little-zen-close").click();
+    await wait(() => win.closed, "x closed the window");
+    check("x closes the little window", win.closed);
   });
 
   await scenario("routed space", async () => {
@@ -940,6 +1014,7 @@ async function phaseOne(mods) {
         const navbar = target.document.getElementById("nav-bar");
         check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
         check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
+        if (target === win) check("little: compact palette also hides the window buttons", [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
         check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
         check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
         await snapshot(target, resultPath(`compact-${label}.png`));
@@ -1297,7 +1372,7 @@ async function phaseOne(mods) {
 }
 
 async function phaseTwo(mods) {
-  const { littleWindows, promote } = mods;
+  const { BrowserWindowTracker, gZenSpaceRoutingManager: manager, littleWindows, promote } = mods;
   const { sleep, wait, openLittle } = harness(mods);
   await sleep(7000);
 
@@ -1331,6 +1406,45 @@ async function phaseTwo(mods) {
     check("that promote doesn't reload", documentId(tabFor(opened, url("no-main"))?.linkedBrowser) === idBefore);
     await wait(() => littleWindows.size === 0, "little window forgotten");
     check("every little window is accounted for", littleWindows.size === 0, littleWindows.size);
+  });
+
+  await scenario("links with no main window", async () => {
+    const main = browserWindows().find(w => w.toolbar.visible);
+    await main.gZenWorkspaces.promiseInitialized;
+    // macOS keeps Zen running with no windows. Headless mode would quit.
+    Services.startup.enterLastWindowClosingSurvivalArea();
+    try {
+      main.close();
+      await wait(() => main.closed, "main window closed");
+      check("no main window is open", !BrowserWindowTracker.getTopWindow({ private: false }));
+
+      const first = await openLittle(url("no-main-link"), appleEventOpen);
+      check("a link from another app opens a little window with no main window", first?.gBrowser.currentURI.spec === url("no-main-link"));
+      check("it opens no main window", browserWindows().every(w => !w.toolbar.visible), browserWindows().length);
+      const second = await openLittle(url("no-main-second"), appleEventOpen);
+      check("with only little windows open, the next link gets its own", second && second !== first && littleWindows.size === 2, littleWindows.size);
+
+      const routed = await IOUtils.readJSON(resultPath("routed.json"));
+      manager.setDefaultExternalRoute(routed.space);
+      const routedWin = await openLittle(url("no-main-routed"), appleEventOpen);
+      manager.setDefaultExternalRoute(ROUTE_DEFAULT);
+      check("it still uses the routed space's container", routedWin?.gBrowser.selectedTab.userContextId === routed.container,
+        routedWin?.gBrowser.selectedTab.userContextId);
+
+      // A URL rule still opens normally, which also brings back a main window.
+      const route = manager.createNewRoute();
+      manager.updateRoute({ ...route, reference: "no-main-rule", matchType: "contains", openIn: ROUTE_DEFAULT });
+      const count = littleWindows.size;
+      appleEventOpen(url("no-main-rule"));
+      await wait(() => browserWindows().some(w => w.toolbar.visible && tabFor(w, url("no-main-rule"))), "rule link in a main window");
+      manager.removeRoute(route.id);
+      check("a URL rule still opens a main window", littleWindows.size === count &&
+        browserWindows().some(w => w.toolbar.visible && tabFor(w, url("no-main-rule"))));
+    } finally {
+      for (const win of littleWindows.keys()) win.close();
+      Services.startup.exitLastWindowClosingSurvivalArea();
+    }
+    await wait(() => littleWindows.size === 0, "little windows closed");
   });
 }
 

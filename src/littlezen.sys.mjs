@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.6.9
+// @version     0.7.2
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -40,6 +40,8 @@ const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
 const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
+const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
+const LINK_HANDLER_CID = Components.ID("{f531cbf5-025c-49b1-8c6c-f08cb6efc076}");
 
 // Zen's palette lists actions for the main window. These are the ones that
 // still mean something in a window with no sidebar, spaces or tab bar.
@@ -59,8 +61,12 @@ export const littleWindows = new Map();
 
 const paletteQueries = new WeakMap();
 const promotingTabs = new WeakSet();
+const titlebarsHidden = new WeakSet();
 
 let getNormalWindow = null;
+// The space the last closed main window was showing, for links that arrive
+// while no main window is open.
+let lastActiveSpace = null;
 
 function buildArgs(url, userContextId) {
   const args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
@@ -92,7 +98,7 @@ function shouldOpenLittle(manager, uri, fallback) {
   return (
     Services.prefs.getBoolPref(ENABLED_PREF, true) &&
     (uri?.schemeIs("http") || uri?.schemeIs("https")) &&
-    !lazy.PrivateBrowsingUtils.isWindowPrivate(fallback) &&
+    !(fallback && lazy.PrivateBrowsingUtils.isWindowPrivate(fallback)) &&
     // A URL rule is a deliberate choice, so it beats the little window.
     !manager
       .getAllRoutes()
@@ -100,13 +106,20 @@ function shouldOpenLittle(manager, uri, fallback) {
   );
 }
 
+// Without a main window, the spaces come from Zen's saved sidebar instead.
 function openLittleWindow(manager, uri, main) {
   const route = manager.routeUri(uri.spec, { fromExternal: true });
-  const spaces = main.gZenWorkspaces;
   // Use the routed space's container so the page sees the same logins it
   // would in a normal tab.
-  const space =
-    spaces.getWorkspaceFromId(route) ?? spaces.getActiveWorkspaceFromCache();
+  let space;
+  if (main) {
+    const spaces = main.gZenWorkspaces;
+    space =
+      spaces.getWorkspaceFromId(route) ?? spaces.getActiveWorkspaceFromCache();
+  } else {
+    const id = route === MOST_RECENT_SPACE ? lastActiveSpace : route;
+    space = lazy.ZenSessionStore.getClonedSpaces().find(s => s.uuid === id);
+  }
   // No openerWindow: with one, Zen starts an unsynced window in the opener's
   // container, which leaves a blank tab behind when the routed space differs.
   const win = lazy.BrowserWindowTracker.openWindow({
@@ -116,6 +129,124 @@ function openLittleWindow(manager, uri, main) {
     zenSyncedWindow: false,
   });
   littleWindows.set(win, route === MOST_RECENT_SPACE ? null : route);
+  // Before the first layout, so the window never shows its title bar.
+  win.addEventListener("MozBeforeInitialXULLayout", () => hideTitlebar(win), {
+    once: true,
+  });
+}
+
+// Popups keep the native title bar. Lift only that popup rule so the toolbar
+// takes its place, as in a normal window, and drop the native window controls
+// that would sit on top of it. The toolbar has its own instead, and the
+// window moves by dragging its URL while it isn't being edited.
+function hideTitlebar(win) {
+  if (titlebarsHidden.has(win)) {
+    return;
+  }
+  const titlebar = win.CustomTitlebar;
+  const allowedBy = titlebar.allowedBy;
+  titlebar.allowedBy = function (condition, allow) {
+    return allowedBy.call(this, condition, allow || condition === "non-popup");
+  };
+  titlebar.allowedBy("non-popup", true);
+
+  const style = win.document.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    "style"
+  );
+  style.textContent = `
+    .titlebar-buttonbox-container { display: none !important; }
+    #urlbar-container,
+    #urlbar:not([focused]) .urlbar-input-box > input { -moz-window-dragging: drag; }
+    #urlbar[focused],
+    .urlbar-input-container > :not(.urlbar-input-box) { -moz-window-dragging: no-drag; }
+  `;
+  win.document.documentElement.appendChild(style);
+  titlebarsHidden.add(win);
+}
+
+const WINDOW_BUTTONS = [
+  {
+    id: "little-zen-close",
+    label: "Close",
+    icon: "close.svg",
+    run: win => win.BrowserCommands.tryToCloseWindow(),
+  },
+  {
+    id: "little-zen-minimize",
+    label: "Minimize",
+    icon: "zoom-out.svg",
+    run: win => win.minimize(),
+  },
+  {
+    id: "little-zen-maximize",
+    label: "Maximize",
+    icon: "plus.svg",
+    run: win =>
+      win.windowState === win.STATE_MAXIMIZED ? win.restore() : win.maximize(),
+  },
+];
+
+// Toolbar buttons before the address bar, matching the ones after it.
+function addWindowButtons(win) {
+  const { document } = win;
+  const urlbar = document.getElementById("urlbar-container");
+  for (const { id, label, icon, run } of WINDOW_BUTTONS) {
+    const button = document.createXULElement("toolbarbutton");
+    button.id = id;
+    button.className = "toolbarbutton-1 little-zen-window-button";
+    button.setAttribute("tooltiptext", label);
+    button.setAttribute("aria-label", label);
+    button.setAttribute("image", `chrome://browser/skin/zen-icons/${icon}`);
+    button.addEventListener("command", () => run(win));
+    urlbar.before(button);
+  }
+}
+
+// macOS moves the window from the URL but still sends the press, which would
+// focus the address bar and open its suggestions for the whole drag. Hold the
+// press back until the click, then drop it if the window moved, or replay it.
+function moveWindowFromUrl(win) {
+  const bar = win.gURLBar;
+  let press = null;
+  let replaying = false;
+  bar.inputField.addEventListener("mousedown", event => {
+    press = null;
+    if (replaying || bar.focused || event.button !== 0 ||
+        event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+      return;
+    }
+    press = {
+      x: event.clientX,
+      y: event.clientY,
+      screenX: win.screenX,
+      screenY: win.screenY,
+    };
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  bar.inputField.addEventListener("click", event => {
+    if (!press || replaying) {
+      return;
+    }
+    const { x, y, screenX, screenY } = press;
+    press = null;
+    event.preventDefault();
+    event.stopPropagation();
+    if (win.screenX !== screenX || win.screenY !== screenY) {
+      return;
+    }
+    win.setTimeout(() => {
+      replaying = true;
+      try {
+        for (const type of ["mousedown", "mouseup"]) {
+          win.synthesizeMouseEvent(type, x, y, { button: 0, clickCount: 1 });
+        }
+      } finally {
+        replaying = false;
+      }
+    });
+  }, true);
 }
 
 export async function promote(win) {
@@ -491,7 +622,7 @@ function setUpPalette(win) {
       margin-top: var(--little-zen-palette-page-margin, 0px) !important;
       transition: none !important;
     }
-    :root[little-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #little-zen-promote, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
+    :root[little-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #little-zen-promote, .little-zen-window-button, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
       visibility: hidden !important;
       pointer-events: none !important;
       background: transparent !important;
@@ -824,6 +955,11 @@ function setUpLittleWindow(win) {
   win.addEventListener("unload", () => littleWindows.delete(win), {
     once: true,
   });
+
+  // Last, so a Zen change to the window chrome can't stop the setup above.
+  hideTitlebar(win);
+  addWindowButtons(win);
+  moveWindowFromUrl(win);
 }
 
 // Session restore brings popup windows back. Closing them at quit is too late,
@@ -868,6 +1004,65 @@ function installHook() {
     }
     return original.call(this, uri, fallback);
   };
+  handleLinksWithoutMainWindow(manager);
+}
+
+// With no main window open, Firefox puts a link from another app straight
+// into a new normal window without asking the space router. Take it first as
+// a command-line handler, which macOS links and second processes go through.
+// A link that starts Zen is left alone: startup restores the session into
+// the first window that opens.
+function handleLinksWithoutMainWindow(manager) {
+  const handler = {
+    QueryInterface: ChromeUtils.generateQI(["nsICommandLineHandler"]),
+    helpInfo: "",
+    handle(cmdLine) {
+      if (
+        cmdLine.state === Ci.nsICommandLine.STATE_INITIAL_LAUNCH ||
+        lazy.PrivateBrowsingUtils.permanentPrivateBrowsing ||
+        lazy.BrowserWindowTracker.getTopWindow({ private: false })
+      ) {
+        return;
+      }
+      // Only a lone link, as macOS (-url <link>) and a second process send it.
+      // Anything else, such as -new-window <link>, keeps its own meaning.
+      const args = Array.from({ length: cmdLine.length }, (_, i) =>
+        cmdLine.getArgument(i)
+      );
+      const link =
+        args.length === 2 && args[0].toLowerCase() === "-url"
+          ? args[1]
+          : args.length === 1 && !args[0].startsWith("-")
+            ? args[0]
+            : null;
+      if (!link) {
+        return;
+      }
+      try {
+        const uri = cmdLine.resolveURI(link);
+        if (shouldOpenLittle(manager, uri, null)) {
+          openLittleWindow(manager, uri, null);
+          cmdLine.removeArguments(0, cmdLine.length - 1);
+          cmdLine.preventDefault = true;
+        }
+      } catch (e) {
+        console.error("[LittleZen] Opening the link normally:", e);
+      }
+    },
+  };
+  Components.manager
+    .QueryInterface(Ci.nsIComponentRegistrar)
+    .registerFactory(LINK_HANDLER_CID, "Little Zen links", LINK_HANDLER_CONTRACT, {
+      createInstance: iid => handler.QueryInterface(iid),
+    });
+  // Handlers run in name order, so this comes before Firefox's own.
+  Services.catMan.addCategoryEntry(
+    "command-line-handler",
+    "l-littlezen",
+    LINK_HANDLER_CONTRACT,
+    false,
+    true
+  );
 }
 
 let hookAttempted = false;
@@ -887,6 +1082,14 @@ function onWindowReady(win) {
       console.error("[LittleZen] Window setup failed:", e);
       Cu.reportError(e);
     }
+  } else if (
+    win.toolbar.visible &&
+    win.gZenWorkspaces &&
+    !lazy.PrivateBrowsingUtils.isWindowPrivate(win)
+  ) {
+    win.addEventListener("unload", () => {
+      lastActiveSpace = win.gZenWorkspaces.activeWorkspace ?? lastActiveSpace;
+    }, { once: true });
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
 }

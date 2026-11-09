@@ -32,6 +32,7 @@ To turn it off without uninstalling, set `littlezen.enabled` to `false` in `abou
 - **Navigate:** ⌘T opens Zen's floating command palette. URLs and searches load in the little window, including modified picks such as ⌘Enter and Shift+Enter. ⌘T again dismisses the palette.
 - **Close:** ⌘W closes the current page. If a link opened a page on top of another, this returns to the page underneath; closing the last page closes the little window.
 - **Promote:** ⌘O or the button next to the address bar moves the page into a normal tab without reloading it.
+- **Window:** there's no title bar. Close (×), minimize (−) and maximize (+) buttons sit on the toolbar before the address bar, styled like the buttons after it. + switches between maximized and the previous size. Drag the URL to move the window; click it to edit the address as usual.
 
 Links requesting a new tab stay in the little window. Pages that need a fresh browser, such as `target="_blank"` links and `window.open()`, open a local page on top of the current one. An explicit change of container also gets a local page so its login context is preserved. A site can still open a separate popup with window features, for example a sign-in dialog.
 
@@ -57,7 +58,9 @@ These links keep opening the normal way:
 - Links matching a Space Routing URL rule
 - Links that aren't `http` or `https`, such as local files
 - Links opened in a private window
-- Links opened when Zen isn't running or has no windows open
+- Links that start Zen because it isn't running
+
+If Zen is running with every window closed, or with only little windows open, a link still opens in a little window. Its space's container comes from Zen's saved spaces, and with external links following the most recent space, from the space your last main window showed.
 
 A little window doesn't come back after a restart or a crash.
 
@@ -91,18 +94,21 @@ This runs your installed Zen in headless mode with a throwaway profile, loads a 
 
 Zen passes external links through `gZenSpaceRoutingManager.getWindowForExternalUri`, then calls `browserDOMWindow.openURI` on whatever that returns. The script overrides that method at runtime, opens its own popup window, and returns a stub so no tab gets created. Any error falls back to Zen's normal behaviour.
 
+That method is only asked when a main window is open. Otherwise Firefox opens the link in a new normal window directly, so the script also registers a command-line handler that runs before Firefox's own. A link from another app arrives as a command line: `-url <link>` from macOS, or the bare link from a second process. When no main window is open, the handler opens the link in a little window and consumes the command line. It leaves the startup command line alone, because session restore puts the saved session into the first window that opens.
+
 A few details matter:
 
 - **Restart:** session restore brings popup windows back, and closing them at quit is too late because `window.close()` is deferred. Each little window gets a session mark instead, and a wrapper around `ZenSessionStore.onFileRead` drops marked windows before they're restored. This has to install at `profile-after-change`, before the session file is read.
 - **Opener:** don't pass `openerWindow` to `BrowserWindowTracker.openWindow`. Zen would start the window in the opener's container, and when the routed space's container differs, the page opens in a second tab beside a blank first one.
 - **Promote:** flush the tab with `TabStateFlusher` before `adoptTab`. A tab promoted right after loading otherwise has no session history and is lost on restart.
 - **Tabs in tests:** `gBrowser.tabs` only lists the active space. Use `gZenWorkspaces.allStoredTabs` to see the rest.
+- **Title bar:** Firefox keeps a native title bar on single-tab popups. A little window lifts only that rule, before its first layout, so the toolbar takes the title bar's place, and hides the native window buttons. macOS still delivers the press that starts a window drag, so a press on the URL is held back until its click and replayed only if the window didn't move. Otherwise every drag would focus the address bar and open its suggestions.
 - **Palette:** popup windows normally have a read-only URL bar. Making it editable reconnects its event listeners, so Zen's normal ⌘T command works. Query filtering hides main-window actions only for little windows.
 - **Navigation:** a customized `BrowserDOMWindow` keeps content-created pages local and preserves their opener. A scoped `URILoadingHelper.openLinkIn` wrapper keeps URL-bar and browser-chrome requests local while normal windows retain their own behavior.
 
 ## Known gaps
 
-- It hasn't been tried with a real click from another app. macOS delivers those through Apple Events, and a running Zen on the real profile would receive them, so the test uses a second process instead. Both go through `handURIToExistingBrowser`.
-- Dragging and resizing the window are untested.
+- It hasn't been tried with a real click from another app. macOS delivers those through Apple Events, and a running Zen on the real profile would receive them, so the test uses a second process and the `-url <link>` command line macOS builds for a click instead. All of them go through the same command-line handlers.
+- Resizing the window is untested. Moving it by the URL was checked by hand with real mouse input; the test only simulates the window moving during a press.
 - The script relies on Zen internals. If Zen changes what it does with the stub, a link could get lost instead of falling back, so run the test after Zen updates.
 - A fresh Zen install will probably remove fx-autoconfig's two files from the app, so they'd need restoring.
