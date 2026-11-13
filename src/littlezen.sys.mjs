@@ -30,6 +30,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   UrlbarUtils: "moz-src:///browser/components/urlbar/UrlbarUtils.sys.mjs",
   UrlbarPrefs: "moz-src:///browser/components/urlbar/UrlbarPrefs.sys.mjs",
   ZenSessionStore: "resource:///modules/zen/ZenSessionManager.sys.mjs",
+  ZenWindowSync: "resource:///modules/zen/ZenWindowSync.sys.mjs",
 });
 
 const ENABLED_PREF = "littlezen.enabled";
@@ -68,6 +69,8 @@ let getNormalWindow = null;
 // The space the last closed main window was showing, for links that arrive
 // while no main window is open.
 let lastActiveSpace = null;
+// The window whose new tab Zen's window sync is copying into the others.
+let copyingTabFrom = null;
 
 function buildArgs(url, userContextId) {
   const args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
@@ -739,6 +742,67 @@ function closeTabsOnBack(win) {
   refresh();
 }
 
+// Window sync copies a tab one window opens into every other main window.
+// Adding that copy clears the owner of the tab each other window shows, so a
+// tab opened from a link there no longer returns to its page. Note which tabs
+// are copies, and give those owners back.
+function trackSyncedTabCopies() {
+  const sync = lazy.ZenWindowSync;
+  const open = sync?.on_TabOpen;
+  if (typeof open !== "function") {
+    console.error("[LittleZen] Window sync hook is gone, closing a tab may show another window's tab");
+    return;
+  }
+  sync.on_TabOpen = function (event, ...args) {
+    const shown = [...Services.wm.getEnumerator("navigator:browser")]
+      .filter(win => !win.closed && win.gBrowser)
+      .map(win => [win.gBrowser.selectedTab, win.gBrowser.selectedTab.owner]);
+    const previous = copyingTabFrom;
+    copyingTabFrom = event.target.documentGlobal;
+    try {
+      return open.call(this, event, ...args);
+    } finally {
+      copyingTabFrom = previous;
+      for (const [tab, owner] of shown) {
+        if (owner && !tab.owner) tab.owner = owner;
+      }
+    }
+  };
+}
+
+// A copy starts out looking like the most recently used tab, so closing a tab
+// here would land on whatever another window just opened. Until this window
+// selects a copy, rank it below every tab it has used, so each window returns
+// to its own previous tab. Copies keep their order among themselves.
+function keepCloseHistoryPerWindow(win) {
+  const { gBrowser } = win;
+  const findTabToBlurTo = gBrowser._findTabToBlurTo;
+  if (typeof findTabToBlurTo !== "function") {
+    console.error("[LittleZen] Tab close hook is gone, closing a tab may show another window's tab");
+    return;
+  }
+  const copies = new Set();
+  gBrowser.tabContainer.addEventListener("TabOpen", event => {
+    if (copyingTabFrom && copyingTabFrom !== win) copies.add(event.target);
+  });
+  for (const type of ["TabSelect", "TabClose"]) {
+    gBrowser.tabContainer.addEventListener(type, event => copies.delete(event.target));
+  }
+  gBrowser._findTabToBlurTo = function (...args) {
+    for (const tab of copies) {
+      Object.defineProperty(tab, "lastAccessed", {
+        configurable: true,
+        value: tab.lastAccessed - Number.MAX_SAFE_INTEGER,
+      });
+    }
+    try {
+      return findTabToBlurTo.apply(this, args);
+    } finally {
+      for (const tab of copies) delete tab.lastAccessed;
+    }
+  };
+}
+
 function limitPaletteProviders() {
   const manager = lazy.ProvidersManager.getInstanceForSap("urlbar");
 
@@ -1150,6 +1214,11 @@ function onWindowReady(win) {
     } catch (e) {
       console.error("[LittleZen] Back-to-close setup failed:", e);
     }
+    try {
+      keepCloseHistoryPerWindow(win);
+    } catch (e) {
+      console.error("[LittleZen] Per-window close history setup failed:", e);
+    }
   }
 }
 
@@ -1160,6 +1229,11 @@ function onProfileReady() {
     forgetLittleWindows();
   } catch (e) {
     console.error("[LittleZen] Session hook not installed:", e);
+  }
+  try {
+    trackSyncedTabCopies();
+  } catch (e) {
+    console.error("[LittleZen] Window sync hook not installed:", e);
   }
 }
 

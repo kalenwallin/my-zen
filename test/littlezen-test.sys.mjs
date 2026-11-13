@@ -1375,6 +1375,85 @@ async function phaseOne(mods) {
     }
   });
 
+  await scenario("each main window keeps its own close history", async () => {
+    const committed = (tab, link) =>
+      tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link;
+    const restore = main.gBrowser.selectedTab;
+    const second = main.OpenBrowserWindow();
+    // Window sync gives each main window its own copy of every tab, under the
+    // same id. Wait for the copy, so the other window has really seen the tab.
+    const ids = new Set();
+    const copied = async (win, tab, name) => {
+      const otherWin = win === main ? second : main;
+      await wait(() => !!tab.id && otherWin.gBrowser.tabs.some(t => t.id === tab.id), `${name} copied`);
+      ids.add(tab.id);
+    };
+    const openIn = async (win, name, options) => {
+      const tab = win.gBrowser.addTrustedTab(url(`own-history-${name}`), options);
+      await wait(() => committed(tab, url(`own-history-${name}`)), `${name} loaded`);
+      await copied(win, tab, name);
+      return tab;
+    };
+    try {
+      await wait(() => second.gZenStartup?.isReady, "second main window ready");
+      await second.gZenWorkspaces.promiseInitialized;
+      check("window sync copies every tab between main windows",
+        Services.prefs.getBoolPref("zen.window-sync.enabled") &&
+        !Services.prefs.getBoolPref("zen.window-sync.sync-only-pinned-tabs"));
+
+      // Each window shows a page, then opens a link from it, first window first.
+      const start = await openIn(main, "first", { inBackground: false });
+      const other = await openIn(second, "second", { inBackground: false });
+      const followLink = async (win, name) => {
+        loadInLittle(win, pageUrl(clickBlankLink(url(`own-history-${name}-link`))));
+        await wait(() => win.gBrowser.currentURI.spec === url(`own-history-${name}-link`), `${name} link opened`);
+        const tab = win.gBrowser.selectedTab;
+        await copied(win, tab, `${name} link`);
+        return tab;
+      };
+      const linked = await followLink(main, "first");
+      check("a link's tab is owned by the page that opened it", linked.owner === start);
+      const otherLinked = await followLink(second, "second");
+      check("another window's link leaves this window's link tab its owner", linked.owner === start, linked.owner?.linkedBrowser.currentURI.spec);
+
+      runCommand(main, "cmd_close");
+      await wait(() => !main.gBrowser.tabs.includes(linked), "command-W closed the link tab");
+      check("command-W returns to the page that opened the link, not another window's tab",
+        main.gBrowser.selectedTab === start, main.gBrowser.currentURI.spec);
+      check("command-W in one window leaves the other window's tab alone",
+        second.gBrowser.selectedTab === otherLinked && second.gBrowser.currentURI.spec === url("own-history-second-link"));
+
+      // Tabs from the palette or other apps have no owner, so Zen returns to
+      // the most recently used tab. That's this window's, not the newest copy.
+      const ownerless = await openIn(main, "first-palette", { inBackground: false });
+      ownerless.owner = null;
+      await openIn(second, "second-palette", { inBackground: false });
+      runCommand(main, "cmd_close");
+      await wait(() => !main.gBrowser.tabs.includes(ownerless), "command-W closed the ownerless tab");
+      check("command-W on a tab with no owner returns to this window's previous tab",
+        main.gBrowser.selectedTab === start, main.gBrowser.currentURI.spec);
+
+      // A tab this window opened in the background still counts as recent here.
+      const background = await openIn(main, "first-background", { inBackground: true });
+      await openIn(second, "second-later", { inBackground: false });
+      start.owner = null;
+      runCommand(main, "cmd_close");
+      await wait(() => !main.gBrowser.tabs.includes(start), "command-W closed the first page");
+      check("a background tab this window opened still counts as recently used",
+        main.gBrowser.selectedTab === background, main.gBrowser.currentURI.spec);
+      check("closing tabs in the first window leaves the second on its page",
+        !second.closed && second.gBrowser.currentURI.spec === url("own-history-second-later"), second.gBrowser.currentURI.spec);
+      check("the second window's first page is still open", second.gBrowser.tabs.includes(other));
+    } finally {
+      second.close();
+      await wait(() => second.closed, "second main window closed");
+      main.gBrowser.selectedTab = restore;
+      for (const tab of main.gZenWorkspaces.allStoredTabs.filter(tab => ids.has(tab.id))) {
+        main.gBrowser.removeTab(tab);
+      }
+    }
+  });
+
   await scenario("links stay in the window", async () => {
     const win = await openLittle(url("links"));
     const tabsBefore = urlsIn(main).length;
