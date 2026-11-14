@@ -740,6 +740,75 @@ async function phaseOne(mods) {
     main.focus();
   });
 
+  await scenario("tear off a tab", async () => {
+    const loaded = (tab, link) => wait(() => tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded`);
+    // Firefox detaches a tab dropped outside the window from its dragend
+    // handler. This synthesizes that call with a drop at the given point.
+    const dropOutside = (tab, screenX, screenY) => {
+      let opened;
+      main.addEventListener("dragend", () => {
+        opened = main.gBrowser.replaceTabsWithWindow(tab, { screenX: 0, screenY: 0 });
+      }, { once: true });
+      main.dispatchEvent(new main.DragEvent("dragend", { bubbles: true, screenX, screenY }));
+      return opened;
+    };
+    const closeNormal = async win => {
+      await wait(() => win.gBrowserInit?.delayedStartupFinished, "new window ready");
+      win.close();
+      await wait(() => win.closed, "new window closed");
+    };
+
+    const tab = main.gBrowser.addTrustedTab(url("tear-off"));
+    await loaded(tab, url("tear-off"));
+    const space = tab.getAttribute("zen-workspace-id");
+    const idBefore = documentId(tab.linkedBrowser);
+    const win = dropOutside(tab, 1000, 300);
+    check("dropping a tab outside the window opens a little window", littleWindows.has(win));
+    await wait(() => win.document?.getElementById("little-zen-promote") &&
+      documentId(win.gBrowser.selectedBrowser) === idBefore, "dropped tab adopted");
+    check("the dropped page moves without reloading", documentId(win.gBrowser.selectedBrowser) === idBefore &&
+      win.gBrowser.tabs.length === 1, urlsIn(win));
+    check("the main window lets go of the dropped tab", !tab.isConnected && !urlsIn(main).includes(url("tear-off")));
+    // Centered on the pointer with the toolbar under it, but kept on screen.
+    const { availLeft, availTop, availWidth, availHeight } = main.screen;
+    const expected = [
+      Math.max(availLeft, Math.min(1000 - 450, availLeft + availWidth - 900)),
+      Math.max(availTop, Math.min(300 - 20, availTop + availHeight - 640)),
+    ];
+    check("the little window opens under the pointer, toolbar first, on screen",
+      Math.abs(win.screenX - expected[0]) <= 1 && Math.abs(win.screenY - expected[1]) <= 1,
+      { actual: [win.screenX, win.screenY], expected });
+    const adopted = await mods.promote(win);
+    check("promoting the dropped page returns it to its space without reloading",
+      adopted?.getAttribute("zen-workspace-id") === space && documentId(adopted.linkedBrowser) === idBefore);
+    main.gBrowser.removeTab(adopted);
+
+    const moved = main.gBrowser.addTrustedTab(url("move-to-window"));
+    await loaded(moved, url("move-to-window"));
+    const normal = main.gBrowser.replaceTabsWithWindow(moved);
+    check("Move to New Window still opens a normal window", !!normal && !littleWindows.has(normal));
+    await closeNormal(normal);
+
+    const pinned = main.gBrowser.addTrustedTab(url("tear-off-pinned"));
+    main.gBrowser.pinTab(pinned);
+    await loaded(pinned, url("tear-off-pinned"));
+    const pinnedWindow = dropOutside(pinned, 500, 300);
+    check("a dropped pinned tab still opens a normal window", !!pinnedWindow && !littleWindows.has(pinnedWindow));
+    await closeNormal(pinnedWindow);
+
+    Services.prefs.setBoolPref("littlezen.enabled", false);
+    try {
+      const plain = main.gBrowser.addTrustedTab(url("tear-off-disabled"));
+      await loaded(plain, url("tear-off-disabled"));
+      const plainWindow = dropOutside(plain, 500, 300);
+      check("with Little Zen off, a dropped tab opens a normal window", !!plainWindow && !littleWindows.has(plainWindow));
+      await closeNormal(plainWindow);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.enabled");
+    }
+    main.focus();
+  });
+
   await scenario("routed space", async () => {
     const identity = ContextualIdentityService.create("Little Zen test", "fingerprint", "blue");
     const routed = await main.gZenWorkspaces.createAndSaveWorkspace("Routed");

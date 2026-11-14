@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.8.3
+// @version     0.9.0
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -43,8 +43,12 @@ const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
 const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
 const TINT_ACTOR = "LittleZenTint";
-const FEATURES =
-  "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
+const WIDTH = 900;
+const HEIGHT = 640;
+const FEATURES = `titlebar,close,resizable,minimizable,scrollbars,status,width=${WIDTH},height=${HEIGHT}`;
+// How far below the pointer a torn-off tab's little window starts, so the
+// pointer lands on its toolbar.
+const TOOLBAR_GRAB = 20;
 const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
 const LINK_HANDLER_CID = Components.ID("{f531cbf5-025c-49b1-8c6c-f08cb6efc076}");
 
@@ -129,19 +133,106 @@ function openLittleWindow(manager, uri, main) {
     const id = route === MOST_RECENT_SPACE ? lastActiveSpace : route;
     space = lazy.ZenSessionStore.getClonedSpaces().find(s => s.uuid === id);
   }
+  openWindowForLittle(
+    buildArgs(uri.spec, space?.containerTabId ?? 0),
+    route === MOST_RECENT_SPACE ? null : route
+  );
+}
+
+// Opens a little window that loads args, or adopts the tab in them. Promoting
+// its page later moves it into spaceId, or the active space when null.
+function openWindowForLittle(args, spaceId, features = FEATURES) {
   // No openerWindow: with one, Zen starts an unsynced window in the opener's
   // container, which leaves a blank tab behind when the routed space differs.
   const win = lazy.BrowserWindowTracker.openWindow({
     all: false,
-    features: FEATURES,
-    args: buildArgs(uri.spec, space?.containerTabId ?? 0),
+    features,
+    args,
     zenSyncedWindow: false,
   });
-  littleWindows.set(win, route === MOST_RECENT_SPACE ? null : route);
+  littleWindows.set(win, spaceId);
   // Before the first layout, so the window never shows its title bar.
   win.addEventListener("MozBeforeInitialXULLayout", () => hideTitlebar(win), {
     once: true,
   });
+  return win;
+}
+
+// Dropping a tab outside the main window puts it in a little window, where
+// Zen would open a new normal window. The page moves without reloading, and
+// promoting it returns it to its space. Pinned tabs, Essentials, split views
+// and several selected tabs keep Zen's behavior, as does Move to New Window.
+function tearOffIntoLittleWindow(win) {
+  const { gBrowser } = win;
+  // Firefox detaches the tab from its dragend handler. Note where the drop
+  // was, for that call only.
+  let drop = null;
+  win.addEventListener(
+    "dragend",
+    event => {
+      drop = event;
+      win.setTimeout(() => (drop = null));
+    },
+    true
+  );
+  const replaceTabsWithWindow = gBrowser.replaceTabsWithWindow;
+  gBrowser.replaceTabsWithWindow = function (tab, ...args) {
+    if (
+      drop &&
+      Services.prefs.getBoolPref(ENABLED_PREF, true) &&
+      this.isTab(tab) &&
+      !tab.multiselected &&
+      !tab.splitview &&
+      !tab.pinned &&
+      !tab.hasAttribute("zen-empty-tab") &&
+      this.tabs.length > 1
+    ) {
+      try {
+        return adoptIntoLittleWindow(win, tab, drop);
+      } catch (e) {
+        console.error("[LittleZen] Opening the dropped tab normally:", e);
+      }
+    }
+    return replaceTabsWithWindow.call(this, tab, ...args);
+  };
+}
+
+// Centers the little window on the pointer with its toolbar under it, kept on
+// the screen the tab was dropped on. This follows Firefox's own detach math.
+function adoptIntoLittleWindow(win, tab, drop) {
+  const { screen } = drop;
+  const ourCssToDesktop = win.devicePixelRatio / win.desktopToDeviceScale;
+  const screenCssToDesktop = screen
+    ? screen.defaultCSSScaleFactor / screen.contentsScaleFactor
+    : ourCssToDesktop;
+  const width = WIDTH * screenCssToDesktop;
+  const height = HEIGHT * screenCssToDesktop;
+  let left = drop.screenX * ourCssToDesktop - width / 2;
+  let top = drop.screenY * ourCssToDesktop - TOOLBAR_GRAB * screenCssToDesktop;
+  // A synthesized drop has no screen to keep the window on.
+  if (screen) {
+    const available = [{}, {}, {}, {}];
+    screen.GetAvailRectDisplayPix(...available);
+    const [availX, availY, availWidth, availHeight] = available.map(
+      out => out.value
+    );
+    const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+    left = clamp(left, availX, availX + availWidth - width);
+    top = clamp(top, availY, availY + availHeight - height);
+  }
+
+  // Fade the tab out right away, as Firefox does, while the window opens.
+  if (!win.gReduceMotion) {
+    tab.style.maxWidth = "";
+    tab.removeAttribute("fadein");
+  }
+  const args = Cc["@mozilla.org/array;1"].createInstance(Ci.nsIMutableArray);
+  args.appendElement(tab);
+  return openWindowForLittle(
+    args,
+    tab.getAttribute("zen-workspace-id") || null,
+    `${FEATURES},screenX=${Math.round(left / ourCssToDesktop)},screenY=${Math.round(top / ourCssToDesktop)}`
+  );
 }
 
 // Popups keep the native title bar. Lift only that popup rule so the toolbar
@@ -1423,6 +1514,11 @@ function onWindowReady(win) {
     win.addEventListener("unload", () => {
       lastActiveSpace = win.gZenWorkspaces.activeWorkspace ?? lastActiveSpace;
     }, { once: true });
+    try {
+      tearOffIntoLittleWindow(win);
+    } catch (e) {
+      console.error("[LittleZen] Tab tear-off hook not installed:", e);
+    }
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
   if (win.gBrowser) {
