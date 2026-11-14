@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.11.1
+// @version     0.11.3
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -375,6 +375,93 @@ function replaceMacWindowControls(win) {
     .titlebar-buttonbox-container > #little-zen-close {
       margin-inline-start: var(--zen-toolbox-padding);
       -moz-window-dragging: no-drag;
+    }
+  `;
+  document.documentElement.appendChild(style);
+  fillMainToolbar(win);
+}
+
+// The separate toolbar normally starts at the page's edge, leaving the rest
+// of the sidebar's top row unused. Let it start after the sidebar's buttons
+// instead, and give that space to the address bar. Measure the buttons so
+// sidebar resizing and customized toolbar items keep their normal spacing.
+function fillMainToolbar(win) {
+  const { document } = win;
+  const root = document.documentElement;
+  const toolbox = document.getElementById("navigator-toolbox");
+  const buttons = document.getElementById("zen-sidebar-top-buttons");
+  const wrapper = document.getElementById("zen-appcontent-navbar-wrapper");
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    :root[little-zen-wide-toolbar] {
+      & #zen-sidebar-top-buttons {
+        max-width: fit-content;
+        flex: 0 0 auto;
+      }
+      & #zen-appcontent-navbar-container {
+        margin-left: calc(-1 * var(--little-zen-toolbar-overlap, 0px));
+        width: calc(100% + var(--little-zen-toolbar-overlap, 0px));
+      }
+    }
+    :root:not([zen-single-toolbar="true"], [customizing])
+      #nav-bar-customization-target > toolbarspring {
+      display: none;
+    }
+  `;
+  root.appendChild(style);
+  const update = () => {
+    const expand = root.getAttribute("zen-sidebar-expanded") === "true" &&
+      !["zen-single-toolbar", "zen-compact-mode", "zen-right-side", "inDOMFullscreen"]
+        .some(name => root.getAttribute(name) === "true") &&
+      !root.hasAttribute("customizing") && buttons.parentElement === toolbox;
+    root.toggleAttribute("little-zen-wide-toolbar", expand);
+    if (expand) {
+      const overlap = Math.max(0,
+        wrapper.getBoundingClientRect().left - buttons.getBoundingClientRect().right);
+      root.style.setProperty("--little-zen-toolbar-overlap", `${overlap}px`);
+    } else {
+      root.style.removeProperty("--little-zen-toolbar-overlap");
+    }
+  };
+  const resize = new win.ResizeObserver(update);
+  for (const node of [toolbox, buttons, wrapper]) resize.observe(node);
+  const layout = new win.MutationObserver(update);
+  layout.observe(root, { attributes: true, attributeFilter: [
+    "zen-sidebar-expanded", "zen-single-toolbar", "zen-compact-mode",
+    "zen-right-side", "inDOMFullscreen", "customizing",
+  ] });
+  win.addEventListener("unload", () => {
+    resize.disconnect();
+    layout.disconnect();
+  }, { once: true });
+  update();
+}
+
+// Restyle Zen's own folder SVG, retaining its custom symbol and active dots.
+// Existing and newly created folders use the same open/closed state as before.
+function modernizeFolderIcons(win) {
+  const { document } = win;
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    zen-folder > .tab-group-label-container > .tab-group-folder-icon > svg {
+      filter: none;
+      transform: translate(-1px, -1px) !important;
+      & .back:first-of-type {
+        d: path("M5 8a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6L14 8h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z");
+        fill: none !important;
+        stroke: currentColor !important;
+        stroke-width: 1.5px !important;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        transform: none !important;
+      }
+      & .back + .back,
+      & .front { display: none; }
+      &[state="open"] .back:first-of-type {
+        d: path("M5 13V8a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.4.6L14 8h5a2 2 0 0 1 2 2v2M5 12h17a1 1 0 0 1 1 1.3l-2.1 7.2A2 2 0 0 1 19 22H6a2 2 0 0 1-2-2.4Z");
+      }
+      & :is(.icon, .dots) { transform: none !important; }
+      & .dots { fill: currentColor !important; }
     }
   `;
   document.documentElement.appendChild(style);
@@ -1714,6 +1801,11 @@ function onWindowReady(win) {
       Cu.reportError(e);
     }
   } else if (win.toolbar.visible && win.gZenWorkspaces) {
+    try {
+      modernizeFolderIcons(win);
+    } catch (e) {
+      console.error("[LittleZen] Folder icons not restyled:", e);
+    }
     try {
       replaceMacWindowControls(win);
     } catch (e) {
