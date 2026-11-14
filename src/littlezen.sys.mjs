@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.9.1
+// @version     0.10.0
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -51,6 +51,16 @@ const FEATURES = `titlebar,close,resizable,minimizable,scrollbars,status,width=$
 const TOOLBAR_GRAB = 20;
 const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
 const LINK_HANDLER_CID = Components.ID("{f531cbf5-025c-49b1-8c6c-f08cb6efc076}");
+// Window options Firefox reads to hide an extension popup's toolbar, and to
+// mark windows it opens for a purpose of its own, such as a Mac app's sign-in.
+const EXTENSION_POPUP_OPTION = "web-extension-popup-window";
+const SPECIAL_WINDOW_OPTIONS = [
+  "aswebauth",
+  "chromeless-window",
+  "ai-window",
+  "aiwindow-immersive-view",
+  "taskbartab",
+];
 
 // Zen's palette lists actions for the main window. These are the ones that
 // still mean something in a window with no sidebar, spaces or tab bar.
@@ -67,6 +77,8 @@ const PALETTE_ACTIONS = new Set([
 // Maps each open little window to the space its link routes to, or null when
 // it follows the most recent space.
 export const littleWindows = new Map();
+// Little windows that a site or an extension opened as a popup.
+const requestedPopups = new WeakSet();
 
 const paletteQueries = new WeakMap();
 // The color along the top edge of each little-window page, as [r, g, b].
@@ -233,6 +245,59 @@ function adoptIntoLittleWindow(win, tab, drop) {
     tab.getAttribute("zen-workspace-id") || null,
     `${FEATURES},screenX=${Math.round(left / ourCssToDesktop)},screenY=${Math.round(top / ourCssToDesktop)}`
   );
+}
+
+// Popups that a site or an extension opens, such as a sign-in, payment or
+// password manager window, become little windows too. Each keeps its size
+// and its opener, so the page that opened it still hears back from it.
+// Private windows, picture-in-picture and windows Firefox opens for its own
+// features keep Zen's popup.
+function onWindowOpened(win) {
+  win.addEventListener(
+    "MozBeforeInitialXULLayout",
+    () => {
+      try {
+        takePopup(win);
+      } catch (e) {
+        console.error("[LittleZen] Leaving the popup as it is:", e);
+      }
+    },
+    { once: true }
+  );
+}
+
+// This runs before Firefox sets up the window and lays it out, so the popup
+// never shows its title bar, and an extension's popup never hides its toolbar.
+function takePopup(win) {
+  if (
+    littleWindows.has(win) ||
+    win.location.href !== AppConstants.BROWSER_CHROME_URL ||
+    win.toolbar.visible ||
+    !Services.prefs.getBoolPref(ENABLED_PREF, true) ||
+    lazy.PrivateBrowsingUtils.isWindowPrivate(win) ||
+    win.browsingContext.isDocumentPiP ||
+    win.arguments?.[0]?.hasAttribute?.("mini-window")
+  ) {
+    return;
+  }
+  const options = win.arguments?.[1];
+  if (options instanceof Ci.nsIPropertyBag2) {
+    if (SPECIAL_WINDOW_OPTIONS.some(key => options.hasKey(key))) {
+      return;
+    }
+    // Firefox hides the toolbar of an extension's popup and puts the
+    // extension's name in its title instead. Show the toolbar as a site's
+    // popup does, URL included.
+    if (options.hasKey(EXTENSION_POPUP_OPTION)) {
+      if (!(options instanceof Ci.nsIWritablePropertyBag)) {
+        return;
+      }
+      options.deleteProperty(EXTENSION_POPUP_OPTION);
+    }
+  }
+  littleWindows.set(win, null);
+  requestedPopups.add(win);
+  hideTitlebar(win);
 }
 
 // Popups keep the native title bar. Lift only that popup rule so the toolbar
@@ -1154,7 +1219,8 @@ function isNewTabLocation(where) {
 }
 
 // From a popup, these requests would otherwise become tabs in the main window.
-// Windows opened with features aren't tabs, so sign-in popups stay as they are.
+// Windows opened with features aren't tabs, so sign-in popups still get a
+// window of their own.
 function keepNewPagesInWindow(win) {
   // The window getter returns a read-only XPCOM wrapper. Customize a fresh JS
   // instance before handing it to the window instead.
@@ -1297,7 +1363,9 @@ function showExtensions(win) {
 // Extensions call a window without toolbars a popup, and many only look for
 // the current tab among normal windows. Dark Reader, for one, then shows and
 // changes its settings for the main window's page. A little window browses
-// like a normal window, so describe it to extensions as one.
+// like a normal window, so describe it to extensions as one. One that a site
+// or an extension asked for as a popup stays a popup, so an extension doesn't
+// take its own popup window for the page you're on.
 function describeAsNormalWindow() {
   const manager = lazy.ExtensionParent.apiManager;
   // The window class exists once the first extension starts.
@@ -1318,7 +1386,9 @@ function describeAsNormalWindow() {
     Object.defineProperty(Window.prototype, "type", {
       configurable: true,
       get() {
-        return littleWindows.has(this.window) ? "normal" : type.call(this);
+        return littleWindows.has(this.window) && !requestedPopups.has(this.window)
+          ? "normal"
+          : type.call(this);
       },
     });
     return true;
@@ -1553,4 +1623,5 @@ function onProfileReady() {
 }
 
 Services.obs.addObserver(onProfileReady, "profile-after-change");
+Services.obs.addObserver(onWindowOpened, "domwindowopened");
 Services.obs.addObserver(onWindowReady, "browser-delayed-startup-finished");

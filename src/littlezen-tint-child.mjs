@@ -7,8 +7,11 @@
 // a layout. The paint that follows a layout change brings a fresh sample.
 const DRAW_VIEW = 0x04;
 const DO_NOT_FLUSH = 0x02;
-// Sample at most this often while the page paints or scrolls.
+// Sample at most this often while the page paints.
 const INTERVAL_MS = 100;
+// How long scrolling has to stay still before the toolbar follows the page.
+// Bands of color passing the top edge would otherwise flash in the toolbar.
+const SCROLL_SETTLE_MS = 200;
 const MAX_WIDTH = 4096;
 
 // The color covering at least half of the row, or the row's average when no
@@ -41,6 +44,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
   #paints = null;
   #timer = null;
   #pending = false;
+  #scrolling = null;
   #canvas = null;
   #sent = null;
 
@@ -61,13 +65,25 @@ export class LittleZenTintChild extends JSWindowActorChild {
   handleEvent(event) {
     if (event.type === "pagehide") {
       this.#unwatch();
-    } else {
+    } else if (event.type === "scroll") {
+      this.#waitForScrolling();
+    } else if (!this.#scrolling) {
       this.#throttle();
     }
   }
 
+  // Hold the color while the page scrolls, and sample once it stops.
+  #waitForScrolling() {
+    const win = this.contentWindow;
+    win.clearTimeout(this.#scrolling);
+    this.#scrolling = win.setTimeout(() => {
+      this.#scrolling = null;
+      this.#sample();
+    }, SCROLL_SETTLE_MS);
+  }
+
   // Sample right away, then at most once per interval, with a last sample
-  // once paints and scrolling stop.
+  // once paints stop.
   #throttle() {
     if (this.#timer) {
       this.#pending = true;
@@ -113,12 +129,16 @@ export class LittleZenTintChild extends JSWindowActorChild {
       win?.clearTimeout(this.#timer);
       this.#timer = null;
     }
+    if (this.#scrolling) {
+      win?.clearTimeout(this.#scrolling);
+      this.#scrolling = null;
+    }
     this.#pending = false;
   }
 
   #sample() {
     const win = this.contentWindow;
-    if (!this.#paints || !win) {
+    if (!this.#paints || !win || this.#scrolling) {
       return;
     }
     const doc = this.document;

@@ -6,6 +6,7 @@
     "gecko": { "id": "littlezen-test@example.invalid" }
   },
   "permissions": ["tabs"],
+  "background": { "scripts": ["background.js"] },
   "browser_action": {
     "default_title": "Little Zen Test Extension",
     "default_area": "navbar",

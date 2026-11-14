@@ -689,6 +689,31 @@ async function phaseOne(mods) {
     await scrollTo(0, dark, "toolbar followed the page back up");
     check("scrolling back up restores the header's color", toolbarColor() === dark, toolbarColor());
 
+    // Bands of color pass the top edge while the page scrolls steadily, then
+    // it stops on a white band.
+    const bands = Array.from({ length: 40 }, (_, i) => `<div style="height:100px;background:${i % 2 ? "#fff" : dark}"></div>`).join("");
+    await show(page(bands, `onhashchange = () => { let step = 0; const timer = setInterval(() => {
+      scrollBy(0, 25); if (++step === 60) { clearInterval(timer); document.title = "scrolled"; } }, 20); };
+      document.title = "bands";`), dark, "toolbar took the first band's color");
+    // The page before was dark too, so wait for this one.
+    await wait(() => win.gBrowser.selectedBrowser.contentTitle === "bands", "bands page loaded");
+    await sleep(500);
+    const seen = [toolbarColor()];
+    const watcher = new win.MutationObserver(() => {
+      if (toolbarColor() !== seen.at(-1)) {
+        seen.push(toolbarColor());
+      }
+    });
+    watcher.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+    try {
+      loadInLittle(win, `${win.gBrowser.currentURI.spec}#run`);
+      await wait(() => win.gBrowser.selectedBrowser.contentTitle === "scrolled" && toolbarColor() === white, "toolbar followed the page once it stopped");
+      check("the toolbar keeps its color while the page scrolls, and follows it once it stops",
+        seen.length === 2 && seen[1] === white, seen);
+    } finally {
+      watcher.disconnect();
+    }
+
     const red = "rgb(200, 30, 30)";
     await show(page(`<header style="position:fixed;inset:0 0 auto;height:40px;background:${red}"></header><div style="height:3000px;background:#fff"></div>`), red, "toolbar took the fixed header's color");
     loadInLittle(win, `${win.gBrowser.currentURI.spec}#1500`);
@@ -1769,12 +1794,108 @@ async function phaseOne(mods) {
     const before = browserWindows().length;
     await wait(() => browserWindows().some(w => w !== win && w !== main && w.gBrowser?.currentURI.spec === url("real-popup")), "real popup");
     const real = browserWindows().find(w => w !== win && w !== main && w.gBrowser?.currentURI.spec === url("real-popup"));
-    check("a popup with features stays a popup", !!real && !real.toolbar.visible, before);
-    check("that popup isn't a little window", !littleWindows.has(real));
+    check("a popup with features gets its own window", !!real && !real.toolbar.visible, before);
+    check("that popup is a little window too", littleWindows.has(real) && littleWindows.has(win));
     real.close();
     await wait(() => real.closed, "real popup closed");
     win.close();
     await wait(() => win.closed, "opener window closed");
+  });
+
+  await scenario("popups", async () => {
+    const { windowManager } = WebExtensionPolicy.getByID(EXTENSION_ID).extension;
+    const newWindow = async (open, label) => {
+      const before = new Set(browserWindows());
+      open();
+      await wait(() => browserWindows().some(w => !before.has(w)), label);
+      return browserWindows().find(w => !before.has(w));
+    };
+    const shown = (win, id) => win.document.getElementById(id)?.getBoundingClientRect().width > 0;
+    const littleLook = win => {
+      const doc = win.document;
+      return doc.documentElement.hasAttribute("customtitlebar") &&
+        [...doc.querySelectorAll(".titlebar-buttonbox-container")].every(node => win.getComputedStyle(node).display === "none") &&
+        ["little-zen-close", "back-button", "forward-button", "reload-button", "urlbar-container", "little-zen-promote"]
+          .every(id => shown(win, id));
+    };
+    // A page in the main window that opens a popup the way a sign-in or
+    // payment button does.
+    const openPopup = async (link, from = main) => {
+      let opener;
+      const popup = await newWindow(() => {
+        opener = from.gBrowser.addTrustedTab(pageUrl(`
+          addEventListener("message", e => { document.title = e.data; });
+          window.open("${link}", "_blank", "width=500,height=400");
+        `));
+        from.gBrowser.selectedTab = opener;
+      }, `popup for ${link}`);
+      await wait(() => popup.gBrowserInit?.delayedStartupFinished &&
+        popup.gBrowser.selectedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded in its popup`);
+      return { popup, opener };
+    };
+
+    const { popup, opener } = await openPopup(url("site-popup"));
+    check("a site's popup opens as a little window", littleWindows.has(popup) && !popup.toolbar.visible);
+    check("the popup has the little window's toolbar instead of a title bar", littleLook(popup));
+    check("the popup keeps the width the site asked for", Math.abs(popup.innerWidth - 500) <= 1, popup.innerWidth);
+    check("extensions still see the site's popup as a popup", windowManager.getWrapper(popup).type === "popup",
+      windowManager.getWrapper(popup).type);
+    check("the popup leaves the main window alone", tabFor(main, url("site-popup")) === undefined);
+    loadInLittle(popup, pageUrl(`opener.postMessage("signed in", "*"); window.close();`));
+    await wait(() => popup.closed && opener.linkedBrowser.contentTitle === "signed in", "popup reported back and closed");
+    check("the popup still reports back to the page that opened it", opener.linkedBrowser.contentTitle === "signed in",
+      opener.linkedBrowser.contentTitle);
+    check("the popup can still close itself", popup.closed);
+    main.gBrowser.removeTab(opener);
+
+    const promoted = await openPopup(url("promote-popup"));
+    await sleep(500);
+    pressCommandO(promoted.popup);
+    await wait(() => tabFor(main, url("promote-popup")) && promoted.popup.closed, "popup promoted");
+    check("command-O moves a popup's page into a normal tab", !!tabFor(main, url("promote-popup")) && promoted.popup.closed);
+    main.gBrowser.removeTab(tabFor(main, url("promote-popup")));
+    main.gBrowser.removeTab(promoted.opener);
+
+    let asker;
+    const extension = await newWindow(() => (asker = main.gBrowser.addTrustedTab(url("open-extension-window"))), "extension popup");
+    await wait(() => extension.gBrowserInit?.delayedStartupFinished &&
+      extension.gBrowser.currentURI.spec.endsWith("/window.html") && extension.gBrowser.selectedBrowser.contentTitle, "extension popup loaded");
+    check("an extension's popup opens as a little window", littleWindows.has(extension));
+    check("the extension's popup shows the little window's toolbar", littleLook(extension) &&
+      !extension.document.documentElement.hasAttribute("web-extension-popup-window"));
+    check("the extension's popup keeps the size it asked for",
+      Math.abs(extension.outerWidth - 380) <= 1 && Math.abs(extension.outerHeight - 630) <= 1, [extension.outerWidth, extension.outerHeight]);
+    check("extensions still see their own popup as a popup", windowManager.getWrapper(extension).type === "popup",
+      windowManager.getWrapper(extension).type);
+    await wait(() => extension.document.documentElement.hasAttribute("little-zen-page-color"), "extension popup toolbar color");
+    check("the extension's popup toolbar takes on its page's color",
+      extension.document.documentElement.style.getPropertyValue("--little-zen-page-color") === "rgb(0, 0, 42)",
+      extension.document.documentElement.style.getPropertyValue("--little-zen-page-color"));
+    extension.close();
+    await wait(() => extension.closed, "extension popup closed");
+    main.gBrowser.removeTab(asker);
+
+    Services.prefs.setBoolPref("littlezen.enabled", false);
+    try {
+      const plain = await openPopup(url("popup-turned-off"));
+      check("with Little Zen off, a popup keeps Zen's look", !littleWindows.has(plain.popup) &&
+        !plain.popup.document.getElementById("little-zen-close"));
+      plain.popup.close();
+      await wait(() => plain.popup.closed, "plain popup closed");
+      main.gBrowser.removeTab(plain.opener);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.enabled");
+    }
+
+    const privateWin = main.OpenBrowserWindow({ private: true });
+    await wait(() => privateWin.gZenStartup?.isReady, "private window ready");
+    const privatePopup = await openPopup(url("private-popup"), privateWin);
+    check("a private window's popup keeps Zen's look", !littleWindows.has(privatePopup.popup) &&
+      !privatePopup.popup.document.getElementById("little-zen-close"));
+    privatePopup.popup.close();
+    privateWin.close();
+    await wait(() => privatePopup.popup.closed && privateWin.closed, "private windows closed");
+    main.focus();
   });
 
   await scenario("close", async () => {
