@@ -582,9 +582,122 @@ async function phaseOne(mods) {
     win.gBrowser.selectedBrowser.focus();
     await wait(() => !bar.focused, "address bar blurred");
 
+    const back = doc.getElementById("back-button");
+    const forward = doc.getElementById("forward-button");
+    const span = node => { const box = node.getBoundingClientRect(); return [box.left, box.right, box.width]; };
+    check("back and forward sit right of the x, before the address bar",
+      close.nextElementSibling === back && back.nextElementSibling === forward &&
+      span(back)[2] > 0 && span(forward)[2] > 0 &&
+      span(close)[1] <= span(back)[0] && span(back)[1] <= span(forward)[0] && span(forward)[1] <= urlbarBox.left,
+      [close, back, forward].map(span));
+    check("back and forward look like the other toolbar buttons",
+      looks(back) === looks(promoteButton) && looks(forward) === looks(promoteButton), [back, forward, promoteButton].map(looks));
+    check("back and forward start disabled with no history", back.hasAttribute("disabled") && forward.hasAttribute("disabled"));
+    loadInLittle(win, url("controls-next"));
+    await wait(() => win.gBrowser.currentURI.spec === url("controls-next") && !back.hasAttribute("disabled"), "back enabled after navigating");
+    back.doCommand();
+    await wait(() => win.gBrowser.currentURI.spec === url("controls") && !forward.hasAttribute("disabled"), "back button went back");
+    check("the back button goes back in the little window", win.gBrowser.currentURI.spec === url("controls") && win.gBrowser.tabs.length === 1,
+      win.gBrowser.currentURI.spec);
+    forward.doCommand();
+    await wait(() => win.gBrowser.currentURI.spec === url("controls-next"), "forward button went forward");
+    check("the forward button goes forward", win.gBrowser.currentURI.spec === url("controls-next"), win.gBrowser.currentURI.spec);
+    check("back and forward keep their history menu", back.getAttribute("context") === "backForwardMenu" && forward.getAttribute("context") === "backForwardMenu");
+
     close.click();
     await wait(() => win.closed, "x closed the window");
     check("x closes the little window", win.closed);
+  });
+
+  await scenario("toolbar page color", async () => {
+    const win = await openLittle(url("page-color"));
+    const doc = win.document;
+    const root = doc.documentElement;
+    const wrapper = doc.getElementById("zen-appcontent-navbar-wrapper");
+    const close = doc.getElementById("little-zen-close");
+    const toolbarColor = () =>
+      root.hasAttribute("little-zen-page-color") ? win.getComputedStyle(wrapper).backgroundColor : null;
+    const brightness = node => {
+      const [r, g, b] = win.getComputedStyle(node).color.match(/[\d.]+/g).map(Number);
+      return (r + g + b) / 3;
+    };
+    // A hash scrolls the page, or the element marked data-scroll.
+    const page = (body, script = "") => `data:text/html,${encodeURIComponent(
+      `<!doctype html><body style="margin:0">${body}<script>onhashchange = () => ` +
+      `(document.querySelector("[data-scroll]") ?? document.scrollingElement).scrollTo(0, +location.hash.slice(1));${script}</script>`
+    )}`;
+    const show = async (link, color, label) => {
+      loadInLittle(win, link);
+      await wait(() => toolbarColor() === color, label);
+    };
+    const scrollTo = async (y, color, label) => {
+      loadInLittle(win, `${win.gBrowser.currentURI.spec.split("#")[0]}#${y}`);
+      await wait(() => toolbarColor() === color, label);
+    };
+    const dark = "rgb(21, 28, 35)";
+    const white = "rgb(255, 255, 255)";
+
+    await show(page(`<header style="height:80px;background:${dark}"></header><div style="height:3000px;background:#fff"></div>`), dark, "toolbar took the header's color");
+    check("the toolbar takes the color along the page's top edge", toolbarColor() === dark, toolbarColor());
+    check("buttons and the address turn light on a dark page", brightness(close) > 200 && brightness(win.gURLBar) > 200,
+      [win.getComputedStyle(close).color, win.getComputedStyle(win.gURLBar).color]);
+    await scrollTo(500, white, "toolbar followed the page past its header");
+    check("scrolling past the header follows the page", toolbarColor() === white, toolbarColor());
+    check("buttons and the address turn dark on a light page", brightness(close) < 60 && brightness(win.gURLBar) < 60,
+      [win.getComputedStyle(close).color, win.getComputedStyle(win.gURLBar).color]);
+    check("the address bar uses a light scheme on a light page", win.getComputedStyle(win.gURLBar).colorScheme === "light");
+    await scrollTo(0, dark, "toolbar followed the page back up");
+    check("scrolling back up restores the header's color", toolbarColor() === dark, toolbarColor());
+
+    const red = "rgb(200, 30, 30)";
+    await show(page(`<header style="position:fixed;inset:0 0 auto;height:40px;background:${red}"></header><div style="height:3000px;background:#fff"></div>`), red, "toolbar took the fixed header's color");
+    loadInLittle(win, `${win.gBrowser.currentURI.spec}#1500`);
+    await sleep(1000);
+    check("a fixed header keeps its color while the page scrolls under it", toolbarColor() === red, toolbarColor());
+
+    const green = "rgb(30, 120, 60)";
+    await show(page(`<header id="h" style="height:60px;background:#fff"></header>`, `setTimeout(() => h.style.background = "${green}", 500)`), green, "toolbar followed a page change");
+    check("the toolbar follows changes the page makes itself", toolbarColor() === green, toolbarColor());
+
+    const pink = "rgb(255, 221, 238)";
+    await show(page(`<style>body { overflow: hidden }</style><main data-scroll style="height:100vh;overflow:auto"><div style="height:70px;background:${dark}"></div><div style="height:3000px;background:${pink}"></div></main>`), dark, "toolbar took the inner scroller's color");
+    await scrollTo(400, pink, "toolbar followed an inner scroller");
+    check("scrolling inside an element follows the page", toolbarColor() === pink, toolbarColor());
+
+    const first = win.gBrowser.selectedTab;
+    const blue = "rgb(9, 9, 99)";
+    const second = win.gBrowser.addTab(page(`<div style="height:100px;background:${blue}"></div>`), {
+      triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+    });
+    win.gBrowser.selectedTab = second;
+    await wait(() => toolbarColor() === blue, "toolbar took the second page's color");
+    win.gBrowser.selectedTab = first;
+    check("each page in the window keeps its own color", toolbarColor() === pink, toolbarColor());
+    win.gBrowser.removeTab(second);
+
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => win.gURLBar.view.isOpen, "palette opened over a tinted toolbar");
+    check("the palette keeps Zen's colors", win.getComputedStyle(win.gURLBar).colorScheme === win.getComputedStyle(root).colorScheme,
+      [win.getComputedStyle(win.gURLBar).colorScheme, win.getComputedStyle(root).colorScheme]);
+    runCommand(win, "cmd_newNavigatorTab");
+    await wait(() => !win.gURLBar.view.isOpen, "palette closed");
+
+    Services.prefs.setBoolPref("littlezen.toolbar.page-color", false);
+    try {
+      check("turning the pref off gives the toolbar Zen's colors", toolbarColor() === null &&
+        win.getComputedStyle(wrapper).backgroundColor === "rgba(0, 0, 0, 0)" &&
+        win.getComputedStyle(close).colorScheme === win.getComputedStyle(root).colorScheme);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.toolbar.page-color");
+    }
+    await wait(() => toolbarColor() === pink, "page color back on");
+    check("turning the pref back on restores the page's color", toolbarColor() === pink, toolbarColor());
+
+    const mainPage = main.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal;
+    check("main windows don't watch page colors", !main.document.documentElement.hasAttribute("little-zen-page-color") &&
+      typeof mainPage?.getExistingActor === "function" && !mainPage.getExistingActor("LittleZenTint"));
+    win.close();
+    await wait(() => win.closed, "page color window closed");
   });
 
   await scenario("routed space", async () => {

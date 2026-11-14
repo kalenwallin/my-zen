@@ -14,7 +14,7 @@ setopt NULL_GLOB
 HERE=${0:A:h}
 APP=${ZEN_APP:-"/Applications/Zen Browser.app"}
 SUPPORT="$HOME/Library/Application Support/zen"
-SCRIPTS=(littlezen.sys.mjs littlezen-extensions.sys.mjs littlezen-performance.sys.mjs littlezen-spaces.sys.mjs)
+SCRIPTS=(littlezen.sys.mjs littlezen-extensions.sys.mjs littlezen-performance.sys.mjs littlezen-spaces.sys.mjs littlezen-tint-child.mjs)
 
 uninstall=0
 profile=""

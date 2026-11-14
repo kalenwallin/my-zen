@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.7.7
+// @version     0.8.1
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -40,6 +40,8 @@ const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
 const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
 const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
+const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
+const TINT_ACTOR = "LittleZenTint";
 const FEATURES =
   "titlebar,close,resizable,minimizable,scrollbars,status,width=900,height=640";
 const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
@@ -62,6 +64,8 @@ const PALETTE_ACTIONS = new Set([
 export const littleWindows = new Map();
 
 const paletteQueries = new WeakMap();
+// The color along the top edge of each little-window page, as [r, g, b].
+const pageColors = new WeakMap();
 const promotingTabs = new WeakSet();
 const titlebarsHidden = new WeakSet();
 
@@ -183,6 +187,20 @@ function addCloseButton(win) {
   insetCloseButton(win, button);
 }
 
+// Back and forward follow the close button. They're Firefox's own buttons,
+// with their history menu, tooltips and disabled states. Popup chrome only
+// hides them.
+function showBackForward(win) {
+  const { document } = win;
+  const buttons = ["back-button", "forward-button"]
+    .map(id => document.getElementById(id))
+    .filter(Boolean);
+  for (const button of buttons) {
+    button.classList.remove("chromeclass-toolbar-additional");
+  }
+  document.getElementById("little-zen-close").after(...buttons);
+}
+
 // Inset the × from the toolbar's left edge as far as the ••• menu button is
 // from its right edge. That gap depends on Zen's layout and spacing settings,
 // so measure it, and again whenever the toolbar changes size.
@@ -260,6 +278,143 @@ function moveWindowFromUrl(win) {
   }, true);
 }
 
+// The toolbar takes on the color along the top edge of the page below it, and
+// follows it as the page scrolls or changes. The page reports that color from
+// its own process, in littlezen-tint-child.mjs.
+export class LittleZenTintParent extends JSWindowActorParent {
+  receiveMessage({ name, data }) {
+    const browser = this.browsingContext.embedderElement;
+    const win = this.browsingContext.topChromeWindow;
+    // Page processes are untrusted, so only take an RGB triple from the
+    // page that's showing.
+    if (
+      name !== "LittleZenTint:Color" ||
+      !littleWindows.has(win) ||
+      this.manager !== this.browsingContext.currentWindowGlobal ||
+      !Array.isArray(data) ||
+      data.length !== 3 ||
+      !data.every(value => Number.isInteger(value) && value >= 0 && value <= 255)
+    ) {
+      return;
+    }
+    pageColors.set(browser, data);
+    if (browser === win.gBrowser.selectedBrowser) {
+      showPageColor(win);
+    }
+  }
+}
+
+function registerTintActor() {
+  ChromeUtils.registerWindowActor(TINT_ACTOR, {
+    parent: { esModuleURI: import.meta.url },
+    child: {
+      esModuleURI: new URL("littlezen-tint-child.mjs", import.meta.url).href,
+    },
+    // Firefox treats web content processes as untrusted, and only runs actors
+    // there that opt in.
+    safeForUntrustedWebProcess: true,
+  });
+  Services.prefs.addObserver(PAGE_COLOR_PREF, () => {
+    for (const win of littleWindows.keys()) {
+      if (win.gBrowser) {
+        for (const browser of win.gBrowser.browsers) {
+          watchPageColor(browser);
+        }
+        showPageColor(win);
+      }
+    }
+  });
+}
+
+// Starts or stops a page reporting its top edge color. Starting again makes
+// it report the color it has now.
+function watchPageColor(
+  browser,
+  watch = Services.prefs.getBoolPref(PAGE_COLOR_PREF, true)
+) {
+  const page = browser.browsingContext?.currentWindowGlobal;
+  // A new window's first, blank page would only flash white.
+  if (!page || page.isInitialDocument) {
+    return;
+  }
+  try {
+    if (watch) {
+      page.getActor(TINT_ACTOR).sendAsyncMessage("LittleZenTint:Watch");
+    } else {
+      page.getExistingActor(TINT_ACTOR)?.sendAsyncMessage("LittleZenTint:Unwatch");
+    }
+  } catch {
+    // The page can't report a color, so give the toolbar Zen's.
+    pageColors.delete(browser);
+  }
+}
+
+// Relative luminance, as in WCAG and Zen's theme picker.
+function luminance(rgb) {
+  const [r, g, b] = rgb.map(value => {
+    value /= 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function showPageColor(win) {
+  const root = win.document.documentElement;
+  const color =
+    Services.prefs.getBoolPref(PAGE_COLOR_PREF, true) &&
+    pageColors.get(win.gBrowser.selectedBrowser);
+  if (!color) {
+    root.removeAttribute("little-zen-page-color");
+    return;
+  }
+  // Above this, dark text has more contrast than light text. Like Zen's own
+  // toolbar text, it's the background color at 12%, mixed into black or white.
+  const light = luminance(color) > 0.179;
+  const text = color.map(value =>
+    Math.round(value * 0.12 + (light ? 0 : 255 * 0.88))
+  );
+  root.style.setProperty("--little-zen-page-color", `rgb(${color.join(", ")})`);
+  root.style.setProperty("--little-zen-page-text", `rgba(${text.join(", ")}, 0.9)`);
+  root.style.setProperty("--little-zen-page-scheme", light ? "light" : "dark");
+  root.setAttribute("little-zen-page-color", "");
+}
+
+// Paints the toolbar in the page's color, with text and buttons that stay
+// readable on it. An open address bar or palette keeps Zen's colors.
+function matchPageColor(win) {
+  const { document, gBrowser } = win;
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    :root[little-zen-page-color] #zen-appcontent-navbar-wrapper {
+      background-color: var(--little-zen-page-color);
+    }
+    :root[little-zen-page-color] :is(
+      #nav-bar toolbarbutton:not(#urlbar *),
+      #urlbar:not([breakout-extend], [open], [zen-newtab])
+    ) {
+      color: var(--little-zen-page-text);
+      color-scheme: var(--little-zen-page-scheme);
+    }
+  `;
+  document.documentElement.appendChild(style);
+  gBrowser.addTabsProgressListener({
+    onLocationChange(browser, progress, request, location, flags) {
+      if (
+        progress.isTopLevel &&
+        !(flags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT)
+      ) {
+        // Keep the last page's color until the new page reports its own.
+        watchPageColor(browser);
+        showPageColor(win);
+      }
+    },
+  });
+  gBrowser.tabContainer.addEventListener("TabSelect", () => showPageColor(win));
+  for (const browser of gBrowser.browsers) {
+    watchPageColor(browser);
+  }
+}
+
 export async function promote(win) {
   if (!littleWindows.has(win)) {
     return null;
@@ -274,6 +429,8 @@ export async function promote(win) {
     const browser = tab.linkedBrowser;
     // Flush before moving so a newly loaded page survives session restore.
     await lazy.TabStateFlusher.flush(browser);
+    // A normal tab has no use for the page's color.
+    watchPageColor(browser, false);
 
     const top = lazy.BrowserWindowTracker.getTopWindow({ private: false });
     if (!top) {
@@ -1075,7 +1232,9 @@ function setUpLittleWindow(win) {
   // Last, so a Zen change to the window chrome can't stop the setup above.
   hideTitlebar(win);
   addCloseButton(win);
+  showBackForward(win);
   moveWindowFromUrl(win);
+  matchPageColor(win);
 }
 
 // Session restore brings popup windows back. Closing them at quit is too late,
@@ -1108,6 +1267,11 @@ function installHook() {
   getNormalWindow = original;
   scopeOpenLinkIn();
   limitPaletteProviders();
+  try {
+    registerTintActor();
+  } catch (e) {
+    console.error("[LittleZen] Toolbar page color not installed:", e);
+  }
   manager.getWindowForExternalUri = function (uri, fallback) {
     try {
       if (shouldOpenLittle(manager, uri, fallback)) {
