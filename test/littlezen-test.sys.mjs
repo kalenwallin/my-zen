@@ -700,6 +700,25 @@ async function phaseOne(mods) {
     await wait(() => win.closed, "page color window closed");
   });
 
+  // Extensions such as Dark Reader find the current tab among the last
+  // focused normal window's tabs.
+  await scenario("extension window type", async () => {
+    const win = await openLittle(url("extension-window"));
+    win.focus();
+    await wait(() => Services.wm.getMostRecentWindow("navigator:browser") === win, "little window is the last focused");
+    const { windowManager } = WebExtensionPolicy.getByID(EXTENSION_ID).extension;
+    check("extensions see a little window as a normal window", windowManager.getWrapper(win).type === "normal",
+      windowManager.getWrapper(win).type);
+    check("extensions still see main windows as normal", windowManager.getWrapper(main).type === "normal");
+    const query = { lastFocusedWindow: true, windowType: "normal", windowId: null, currentWindow: null };
+    const found = [...windowManager.query(query, null)].map(wrapper => wrapper.window);
+    check("an extension's last focused normal window is the little window", found.length === 1 && found[0] === win,
+      found.map(window => window.gBrowser?.currentURI.spec));
+    win.close();
+    await wait(() => win.closed, "extension window type window closed");
+    main.focus();
+  });
+
   await scenario("routed space", async () => {
     const identity = ContextualIdentityService.create("Little Zen test", "fingerprint", "blue");
     const routed = await main.gZenWorkspaces.createAndSaveWorkspace("Routed");

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.8.1
+// @version     0.8.2
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -14,6 +14,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
   BrowserDOMWindow: "resource:///modules/BrowserDOMWindow.sys.mjs",
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
+  ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
   gZenSpaceRoutingManager:
     "resource:///modules/zen/spacerouting/ZenSpaceRoutingManager.sys.mjs",
   globalActions: "resource:///modules/ZenUBGlobalActions.sys.mjs",
@@ -1192,6 +1193,45 @@ function showExtensions(win) {
   };
 }
 
+// Extensions call a window without toolbars a popup, and many only look for
+// the current tab among normal windows. Dark Reader, for one, then shows and
+// changes its settings for the main window's page. A little window browses
+// like a normal window, so describe it to extensions as one.
+function describeAsNormalWindow() {
+  const manager = lazy.ExtensionParent.apiManager;
+  // The window class exists once the first extension starts.
+  const describe = () => {
+    const Window = manager.global?.Window;
+    if (!Window) {
+      return false;
+    }
+    let proto = Window.prototype;
+    let type;
+    while (proto && !(type = Object.getOwnPropertyDescriptor(proto, "type")?.get)) {
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!type) {
+      console.error("[LittleZen] Extension window type hook is gone, extensions see little windows as popups");
+      return true;
+    }
+    Object.defineProperty(Window.prototype, "type", {
+      configurable: true,
+      get() {
+        return littleWindows.has(this.window) ? "normal" : type.call(this);
+      },
+    });
+    return true;
+  };
+  if (!describe()) {
+    const onStartup = () => {
+      if (describe()) {
+        manager.off("startup", onStartup);
+      }
+    };
+    manager.on("startup", onStartup);
+  }
+}
+
 function setUpLittleWindow(win) {
   lazy.SessionStore.setCustomWindowValue(win, SESSION_MARK, "true");
   unlockPalette(win);
@@ -1271,6 +1311,11 @@ function installHook() {
     registerTintActor();
   } catch (e) {
     console.error("[LittleZen] Toolbar page color not installed:", e);
+  }
+  try {
+    describeAsNormalWindow();
+  } catch (e) {
+    console.error("[LittleZen] Extension window type not installed:", e);
   }
   manager.getWindowForExternalUri = function (uri, fallback) {
     try {
