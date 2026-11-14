@@ -634,7 +634,8 @@ async function phaseOne(mods) {
     const win = await openLittle(url("page-color"));
     const doc = win.document;
     const root = doc.documentElement;
-    const wrapper = doc.getElementById("zen-appcontent-navbar-wrapper");
+    // Holds the toolbar and the page, and is painted behind both.
+    const wrapper = doc.getElementById("zen-appcontent-wrapper");
     const close = doc.getElementById("little-zen-close");
     const toolbarColor = () =>
       root.hasAttribute("little-zen-page-color") ? win.getComputedStyle(wrapper).backgroundColor : null;
@@ -662,6 +663,24 @@ async function phaseOne(mods) {
     check("the toolbar takes the color along the page's top edge", toolbarColor() === dark, toolbarColor());
     check("buttons and the address turn light on a dark page", brightness(close) > 200 && brightness(win.gURLBar) > 200,
       [win.getComputedStyle(close).color, win.getComputedStyle(win.gURLBar).color]);
+    // Rounded page corners, as from a userChrome.css rule, show what's behind
+    // the page where it meets the toolbar.
+    const rounded = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
+    rounded.textContent = "browser { border-radius: 11px !important; }";
+    doc.documentElement.append(rounded);
+    try {
+      const box = win.gBrowser.selectedBrowser.getBoundingClientRect();
+      const bitmap = await win.browsingContext.currentWindowGlobal.drawSnapshot(new win.DOMRect(box.left, box.top, 2, 2), 1, "magenta");
+      const canvas = doc.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const corner = `rgb(${Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).join(", ")})`;
+      check("rounded page corners show the page's color, not Zen's background", corner === dark, corner);
+    } finally {
+      rounded.remove();
+    }
     await scrollTo(500, white, "toolbar followed the page past its header");
     check("scrolling past the header follows the page", toolbarColor() === white, toolbarColor());
     check("buttons and the address turn dark on a light page", brightness(close) < 60 && brightness(win.gURLBar) < 60,

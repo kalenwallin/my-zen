@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.9.0
+// @version     0.9.1
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -480,12 +480,14 @@ function showPageColor(win) {
 }
 
 // Paints the toolbar in the page's color, with text and buttons that stay
-// readable on it. An open address bar or palette keeps Zen's colors.
+// readable on it. An open address bar or palette keeps Zen's colors. The
+// color also fills in behind the page, so rounded page corners don't show
+// Zen's background where the page meets the toolbar.
 function matchPageColor(win) {
   const { document, gBrowser } = win;
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
-    :root[little-zen-page-color] #zen-appcontent-navbar-wrapper {
+    :root[little-zen-page-color] #zen-appcontent-wrapper {
       background-color: var(--little-zen-page-color);
     }
     :root[little-zen-page-color] :is(
