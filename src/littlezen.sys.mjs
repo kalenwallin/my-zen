@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.8.2
+// @version     0.8.3
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -188,18 +188,26 @@ function addCloseButton(win) {
   insetCloseButton(win, button);
 }
 
-// Back and forward follow the close button. They're Firefox's own buttons,
-// with their history menu, tooltips and disabled states. Popup chrome only
-// hides them.
-function showBackForward(win) {
+// Back, forward and reload follow the close button. They're Firefox's own
+// buttons, with their history menu, tooltips and disabled states. Popup chrome
+// only hides them.
+function showNavigationButtons(win) {
   const { document } = win;
-  const buttons = ["back-button", "forward-button"]
+  const buttons = ["back-button", "forward-button", "stop-reload-button"]
     .map(id => document.getElementById(id))
     .filter(Boolean);
   for (const button of buttons) {
     button.classList.remove("chromeclass-toolbar-additional");
   }
   document.getElementById("little-zen-close").after(...buttons);
+  // Firefox swaps reload for stop while a page loads, and Zen draws stop as
+  // the same × as the close button beside it. Keep reload; ⌘. still stops.
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    #stop-reload-button > #reload-button { display: flex !important; }
+    #stop-reload-button > #stop-button { display: none !important; }
+  `;
+  document.documentElement.appendChild(style);
 }
 
 // Inset the × from the toolbar's left edge as far as the ••• menu button is
@@ -1272,7 +1280,7 @@ function setUpLittleWindow(win) {
   // Last, so a Zen change to the window chrome can't stop the setup above.
   hideTitlebar(win);
   addCloseButton(win);
-  showBackForward(win);
+  showNavigationButtons(win);
   moveWindowFromUrl(win);
   matchPageColor(win);
 }

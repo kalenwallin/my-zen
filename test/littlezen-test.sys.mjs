@@ -604,6 +604,27 @@ async function phaseOne(mods) {
     check("the forward button goes forward", win.gBrowser.currentURI.spec === url("controls-next"), win.gBrowser.currentURI.spec);
     check("back and forward keep their history menu", back.getAttribute("context") === "backForwardMenu" && forward.getAttribute("context") === "backForwardMenu");
 
+    const reload = doc.getElementById("reload-button");
+    const stop = doc.getElementById("stop-button");
+    check("reload sits right of forward, before the address bar",
+      forward.nextElementSibling === doc.getElementById("stop-reload-button") &&
+      span(reload)[2] > 0 && span(forward)[1] <= span(reload)[0] && span(reload)[1] <= urlbarBox.left,
+      [forward, reload].map(span));
+    check("reload looks like the other toolbar buttons", looks(reload) === looks(promoteButton), [reload, promoteButton].map(looks));
+    // Firefox marks reload this way while a page loads, to show stop instead.
+    reload.setAttribute("displaystop", "true");
+    check("reload stays in place of a stop button while a page loads",
+      span(reload)[2] > 0 && win.getComputedStyle(stop).display === "none", [span(reload), win.getComputedStyle(stop).display]);
+    reload.removeAttribute("displaystop");
+    await wait(() => !reload.hasAttribute("disabled"), "reload enabled");
+    const beforeReload = documentId(win.gBrowser.selectedBrowser);
+    reload.doCommand();
+    await wait(() => documentId(win.gBrowser.selectedBrowser) !== beforeReload &&
+      win.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.documentURI?.spec === url("controls-next"), "reload button reloaded");
+    check("the reload button reloads the page in the little window",
+      documentId(win.gBrowser.selectedBrowser) !== beforeReload && win.gBrowser.currentURI.spec === url("controls-next") &&
+      win.gBrowser.tabs.length === 1, win.gBrowser.currentURI.spec);
+
     close.click();
     await wait(() => win.closed, "x closed the window");
     check("x closes the little window", win.closed);
