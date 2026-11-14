@@ -536,6 +536,20 @@ async function phaseOne(mods) {
       return [box.top, box.width, box.height, icon.width, icon.height, icon.padding, icon.fill, icon.color, icon.backgroundColor].join(" ");
     };
     check("x looks like the buttons after the address bar", looks(close) === looks(promoteButton), [close, promoteButton].map(looks));
+    const mainClose = main.document.getElementById("little-zen-close");
+    check("the main window has one x in Zen's window-control position",
+      main.document.querySelectorAll(".little-zen-window-button").length === 1 &&
+      mainClose.parentNode === main.gZenVerticalTabsManager.actualWindowButtons &&
+      mainClose.getBoundingClientRect().width > 0);
+    check("the main window hides the native traffic lights", [...main.document.querySelectorAll(".titlebar-buttonbox")]
+      .every(node => main.getComputedStyle(node).display === "none"));
+    const iconSize = (target, button) => {
+      const icon = target.getComputedStyle(button.querySelector(".toolbarbutton-icon"));
+      return [icon.width, icon.height, icon.padding, button.getAttribute("image")].join();
+    };
+    check("main and little windows use the same x icon and size", iconSize(main, mainClose) === iconSize(win, close),
+      [iconSize(main, mainClose), iconSize(win, close)]);
+    await snapshot(main, resultPath("main-window-controls.png"));
     const iconEdge = (button, side) => {
       const icon = button.querySelector(".toolbarbutton-icon");
       const style = win.getComputedStyle(icon);
@@ -628,6 +642,12 @@ async function phaseOne(mods) {
     close.click();
     await wait(() => win.closed, "x closed the window");
     check("x closes the little window", win.closed);
+    const second = main.OpenBrowserWindow();
+    await wait(() => second.gZenStartup?.isReady && second.document.getElementById("little-zen-close"), "second main window ready");
+    second.document.getElementById("little-zen-close").click();
+    await wait(() => second.closed, "x closed the second main window");
+    check("the main window x closes only its own window", second.closed && !main.closed);
+    main.focus();
   });
 
   await scenario("toolbar page color", async () => {
@@ -758,11 +778,98 @@ async function phaseOne(mods) {
     await wait(() => toolbarColor() === pink, "page color back on");
     check("turning the pref back on restores the page's color", toolbarColor() === pink, toolbarColor());
 
-    const mainPage = main.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal;
-    check("main windows don't watch page colors", !main.document.documentElement.hasAttribute("little-zen-page-color") &&
-      typeof mainPage?.getExistingActor === "function" && !mainPage.getExistingActor("LittleZenTint"));
     win.close();
     await wait(() => win.closed, "page color window closed");
+  });
+
+  await scenario("space theme page color", async () => {
+    const doc = main.document;
+    const root = doc.documentElement;
+    const layer = doc.querySelector("#zen-browser-background > .little-zen-page-background");
+    const toolbox = doc.getElementById("navigator-toolbox");
+    // The color the window shows, which the layer fades to.
+    const frameColor = () => root.hasAttribute("little-zen-page-color") ? root.style.getPropertyValue("--little-zen-page-color") : null;
+    const painted = () => [main.getComputedStyle(layer).backgroundColor, main.getComputedStyle(layer).opacity];
+    const brightness = node => {
+      const [r, g, b] = main.getComputedStyle(node).color.match(/[\d.]+/g).map(Number);
+      return (r + g + b) / 3;
+    };
+    const label = tab => tab.querySelector(".tab-label");
+    const page = (color, script = "") => `data:text/html,${encodeURIComponent(
+      `<!doctype html><body style="margin:0"><header id="h" style="height:80px;background:${color}"></header>` +
+      `<div style="height:3000px;background:#fff"></div><script>${script}</script>`)}`;
+    const dark = "rgb(21, 28, 35)";
+    const white = "rgb(255, 255, 255)";
+    const red = "rgb(200, 30, 30)";
+    const background = doc.getElementById("zen-browser-background");
+    const zenBackground = background.style.getPropertyValue("--zen-main-browser-background");
+    const savedTheme = JSON.stringify(main.gZenWorkspaces.getActiveWorkspace().theme);
+    const first = main.gBrowser.selectedTab;
+
+    check("Zen's backgrounds get a page color layer", !!layer &&
+      !!doc.querySelector("#zen-toolbar-background > .little-zen-page-background"));
+    const darkTab = main.gBrowser.addTrustedTab(page(dark));
+    main.gBrowser.selectedTab = darkTab;
+    await wait(() => painted().join() === `${dark},1`, "space theme took the page's color");
+    check("the main window's space theme takes the selected page's color", painted().join() === `${dark},1`, painted());
+    check("sidebar text turns light on a dark page", brightness(label(darkTab)) > 200 && main.getComputedStyle(toolbox).colorScheme === "dark",
+      [main.getComputedStyle(label(darkTab)).color, main.getComputedStyle(toolbox).colorScheme]);
+    check("the main window x turns light on a dark page", brightness(doc.getElementById("little-zen-close")) > 200);
+
+    // This page turns its header red while it's in the background.
+    const lightTab = main.gBrowser.addTrustedTab(page(white, `setTimeout(() => h.style.background = "${red}", 2500)`));
+    main.gBrowser.selectedTab = lightTab;
+    await wait(() => frameColor() === white, "space theme followed the next page");
+    check("the space theme follows the selected tab", frameColor() === white, frameColor());
+    check("sidebar text turns dark on a light page", brightness(label(lightTab)) < 60 && main.getComputedStyle(toolbox).colorScheme === "light",
+      [main.getComputedStyle(label(lightTab)).color, main.getComputedStyle(toolbox).colorScheme]);
+    check("the main window x turns dark on a light page", brightness(doc.getElementById("little-zen-close")) < 60);
+    check("the space's own theme stays as it is", JSON.stringify(main.gZenWorkspaces.getActiveWorkspace().theme) === savedTheme &&
+      background.style.getPropertyValue("--zen-main-browser-background") === zenBackground);
+    main.gBrowser.selectedTab = darkTab;
+    check("going back to a tab shows its color right away", frameColor() === dark, frameColor());
+    await sleep(3000);
+    check("a page in the background doesn't color the window", frameColor() === dark, frameColor());
+    main.gBrowser.selectedTab = lightTab;
+    await wait(() => frameColor() === red, "space theme caught up with the page");
+    check("a selected page reports how it changed in the background", frameColor() === red, frameColor());
+
+    runCommand(main, "cmd_newNavigatorTab");
+    await wait(() => main.gURLBar.view.isOpen, "main palette opened over a page color");
+    const tinted = main.getComputedStyle(main.gURLBar.inputField).color;
+    runCommand(main, "cmd_newNavigatorTab");
+    await wait(() => !main.gURLBar.view.isOpen, "main palette closed");
+
+    Services.prefs.setBoolPref("littlezen.space-theme.page-color", false);
+    try {
+      check("turning the pref off brings back the space's theme", frameColor() === null);
+      runCommand(main, "cmd_newNavigatorTab");
+      await wait(() => main.gURLBar.view.isOpen, "main palette opened over the space theme");
+      check("the palette keeps Zen's colors over a page color", main.getComputedStyle(main.gURLBar.inputField).color === tinted,
+        [tinted, main.getComputedStyle(main.gURLBar.inputField).color]);
+      runCommand(main, "cmd_newNavigatorTab");
+      await wait(() => !main.gURLBar.view.isOpen, "main palette closed again");
+    } finally {
+      Services.prefs.clearUserPref("littlezen.space-theme.page-color");
+    }
+    await wait(() => frameColor() === red, "page color back on in the main window");
+    check("turning the pref back on follows the page again", frameColor() === red, frameColor());
+
+    main.gZenWorkspaces.selectEmptyTab();
+    await wait(() => frameColor() === null, "empty tab shows the space theme");
+    check("an empty tab shows the space's own theme", frameColor() === null);
+
+    const privateWin = main.OpenBrowserWindow({ private: true });
+    await wait(() => privateWin.gZenStartup?.isReady, "private window ready");
+    check("private windows keep Zen's theme", !privateWin.document.querySelector(".little-zen-page-background"));
+    privateWin.document.getElementById("little-zen-close").click();
+    await wait(() => privateWin.closed, "private window closed");
+    check("the x also closes private main windows", privateWin.closed && !main.closed);
+
+    main.gBrowser.selectedTab = first;
+    main.gBrowser.removeTab(darkTab);
+    main.gBrowser.removeTab(lightTab);
+    main.focus();
   });
 
   // Extensions such as Dark Reader find the current tab among the last
@@ -1303,7 +1410,7 @@ async function phaseOne(mods) {
         const navbar = target.document.getElementById("nav-bar");
         check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
         check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
-        if (target === win) check("little: compact palette also hides the close button", [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
+        check(`${label}: compact palette also hides the close button`, [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
         check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
         check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
         await snapshot(target, resultPath(`compact-${label}.png`));
@@ -2047,6 +2154,10 @@ async function phaseFour(mods) {
   await scenario("pinned extensions in the nav bar", async () => {
     const [main] = browserWindows();
     check("separate toolbars are on", !Services.prefs.getBoolPref("zen.view.use-single-toolbar"));
+    const close = main.document.getElementById("little-zen-close");
+    check("the main window x survives restarting with separate toolbars", close?.getBoundingClientRect().width > 0 &&
+      close.parentNode === main.gZenVerticalTabsManager.actualWindowButtons &&
+      [...main.document.querySelectorAll(".titlebar-buttonbox")].every(node => main.getComputedStyle(node).display === "none"));
     const { widgets, nodeIn, pinned, shown, click, drag, commands } = await pinTools(mods, wait, main);
     await wait(() => widgets.every(widget => nodeIn(main, widget).parentNode.id === "nav-bar-customization-target" &&
       nodeIn(main, widget).getBoundingClientRect().width > 0), "pins shown in the nav bar");

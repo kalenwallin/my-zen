@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Little Zen
 // @description Opens links from other apps in a small self-contained window
-// @version     0.10.0
+// @version     0.11.1
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
@@ -42,6 +42,7 @@ const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
 const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
 const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
+const SPACE_COLOR_PREF = "littlezen.space-theme.page-color";
 const TINT_ACTOR = "LittleZenTint";
 const WIDTH = 900;
 const HEIGHT = 640;
@@ -83,6 +84,9 @@ const requestedPopups = new WeakSet();
 const paletteQueries = new WeakMap();
 // The color along the top edge of each little-window page, as [r, g, b].
 const pageColors = new WeakMap();
+// Main windows whose space theme follows the page they show, each with the
+// function that starts following the selected page.
+const spaceColorWindows = new WeakMap();
 const promotingTabs = new WeakSet();
 const titlebarsHidden = new WeakSet();
 
@@ -330,8 +334,9 @@ function hideTitlebar(win) {
   titlebarsHidden.add(win);
 }
 
-// A close button before the address bar, matching the buttons after it.
-function addCloseButton(win) {
+// Both window types use the same icon, toolbar styling and normal close flow,
+// including Firefox's checks for pages that ask before closing.
+function createCloseButton(win) {
   const { document } = win;
   const button = document.createXULElement("toolbarbutton");
   button.id = "little-zen-close";
@@ -340,8 +345,39 @@ function addCloseButton(win) {
   button.setAttribute("aria-label", "Close");
   button.setAttribute("image", "chrome://browser/skin/zen-icons/close.svg");
   button.addEventListener("command", () => win.BrowserCommands.tryToCloseWindow());
-  document.getElementById("urlbar-container").before(button);
+  return button;
+}
+
+// A close button before the address bar, matching the buttons after it.
+function addCloseButton(win) {
+  const button = createCloseButton(win);
+  win.document.getElementById("urlbar-container").before(button);
   insetCloseButton(win, button);
+}
+
+// Keep Zen's window-controls container: it moves between the sidebar and
+// toolbar as layouts change, and already handles compact mode and fullscreen.
+// Only its native traffic lights are replaced, so those rules keep working.
+function replaceMacWindowControls(win) {
+  if (AppConstants.platform !== "macosx") {
+    return;
+  }
+  const { document } = win;
+  const container = win.gZenVerticalTabsManager.actualWindowButtons;
+  container.append(createCloseButton(win));
+  const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
+  style.textContent = `
+    .titlebar-buttonbox { display: none !important; }
+    .titlebar-buttonbox-container {
+      /* Zen's monochrome controls also draw three dots on the container. */
+      background-image: none !important;
+    }
+    .titlebar-buttonbox-container > #little-zen-close {
+      margin-inline-start: var(--zen-toolbox-padding);
+      -moz-window-dragging: no-drag;
+    }
+  `;
+  document.documentElement.appendChild(style);
 }
 
 // Back, forward and reload follow the close button. They're Firefox's own
@@ -443,9 +479,10 @@ function moveWindowFromUrl(win) {
   }, true);
 }
 
-// The toolbar takes on the color along the top edge of the page below it, and
-// follows it as the page scrolls or changes. The page reports that color from
-// its own process, in littlezen-tint-child.mjs.
+// A little window's toolbar, and a main window's space theme, take on the
+// color along the top edge of the page they show, and follow it as the page
+// changes and once it stops scrolling. The page reports that color from its
+// own process, in littlezen-tint-child.mjs.
 export class LittleZenTintParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
     const browser = this.browsingContext.embedderElement;
@@ -454,7 +491,7 @@ export class LittleZenTintParent extends JSWindowActorParent {
     // page that's showing.
     if (
       name !== "LittleZenTint:Color" ||
-      !littleWindows.has(win) ||
+      !(littleWindows.has(win) || spaceColorWindows.has(win)) ||
       this.manager !== this.browsingContext.currentWindowGlobal ||
       !Array.isArray(data) ||
       data.length !== 3 ||
@@ -489,6 +526,19 @@ function registerTintActor() {
       }
     }
   });
+  Services.prefs.addObserver(SPACE_COLOR_PREF, () => {
+    for (const win of Services.wm.getEnumerator("navigator:browser")) {
+      spaceColorWindows.get(win)?.();
+    }
+  });
+}
+
+// Whether this window's toolbar or space theme follows its page's color.
+function followsPageColor(win) {
+  return Services.prefs.getBoolPref(
+    littleWindows.has(win) ? PAGE_COLOR_PREF : SPACE_COLOR_PREF,
+    true
+  );
 }
 
 // Starts or stops a page reporting its top edge color. Starting again makes
@@ -526,8 +576,7 @@ function luminance(rgb) {
 function showPageColor(win) {
   const root = win.document.documentElement;
   const color =
-    Services.prefs.getBoolPref(PAGE_COLOR_PREF, true) &&
-    pageColors.get(win.gBrowser.selectedBrowser);
+    followsPageColor(win) && pageColors.get(win.gBrowser.selectedBrowser);
   if (!color) {
     root.removeAttribute("little-zen-page-color");
     return;
@@ -582,6 +631,92 @@ function matchPageColor(win) {
   }
 }
 
+// A main window paints its space theme in the color along the top edge of the
+// page it shows. Zen's own theme stays as it is underneath: a layer over each
+// of Zen's backgrounds fades in the page's color, and fades out again where a
+// page has no color, so the space's saved theme never changes. Text and
+// buttons on the sidebar and toolbar switch between light and dark to stay
+// readable, while the space's accent color stays. An open address bar keeps
+// Zen's colors. Only the selected page reports its color.
+function matchSpaceToPage(win) {
+  const { document, gBrowser } = win;
+  const html = name => document.createElementNS("http://www.w3.org/1999/xhtml", name);
+  for (const background of document.querySelectorAll(
+    "#zen-browser-background, #zen-toolbar-background"
+  )) {
+    const layer = html("div");
+    layer.className = "little-zen-page-background";
+    background.append(layer);
+  }
+  const style = html("style");
+  style.textContent = `
+    .little-zen-page-background {
+      position: absolute;
+      inset: 0;
+      /* Over Zen's gradient and grain, so the color matches the page. */
+      z-index: 2;
+      pointer-events: none;
+      border-radius: inherit;
+      background-color: var(--little-zen-page-color);
+      opacity: 0;
+      transition: opacity 0.25s ease-out, background-color 0.25s ease-out;
+      @media (prefers-reduced-motion: reduce) {
+        transition: none;
+      }
+    }
+    :root[little-zen-page-color] {
+      --little-zen-zen-text: var(--toolbox-textcolor);
+      & .little-zen-page-background {
+        opacity: 1;
+      }
+      /* Zen colors each space's tabs on its own element, so cover those too. */
+      & :is(#navigator-toolbox, #navigator-toolbox zen-workspace, #zen-appcontent-navbar-wrapper) {
+        --toolbox-textcolor: var(--little-zen-page-text) !important;
+        --toolbox-textcolor-inactive: var(--little-zen-page-text) !important;
+        --toolbar-color: var(--little-zen-page-text) !important;
+        --toolbar-field-color: var(--little-zen-page-text) !important;
+        --toolbar-color-scheme: var(--little-zen-page-scheme) !important;
+        color-scheme: var(--little-zen-page-scheme) !important;
+        /* Inherited text is already resolved for Zen's scheme. */
+        color: var(--little-zen-page-text) !important;
+      }
+      & #urlbar:is([breakout-extend], [open], [zen-newtab]) {
+        --toolbox-textcolor: var(--little-zen-zen-text) !important;
+        --toolbox-textcolor-inactive: var(--little-zen-zen-text) !important;
+        --toolbar-color: var(--little-zen-zen-text) !important;
+        --toolbar-field-color: var(--little-zen-zen-text) !important;
+      }
+    }
+  `;
+  document.documentElement.appendChild(style);
+
+  let shown = null;
+  const follow = () => {
+    const browser = gBrowser.selectedBrowser;
+    if (shown && shown !== browser) {
+      watchPageColor(shown, false);
+    }
+    shown = browser;
+    // Keep the last page's color until the new page reports its own.
+    watchPageColor(browser, followsPageColor(win));
+    showPageColor(win);
+  };
+  spaceColorWindows.set(win, follow);
+  gBrowser.addTabsProgressListener({
+    onLocationChange(browser, progress, request, location, flags) {
+      if (
+        browser === gBrowser.selectedBrowser &&
+        progress.isTopLevel &&
+        !(flags & Ci.nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT)
+      ) {
+        follow();
+      }
+    },
+  });
+  gBrowser.tabContainer.addEventListener("TabSelect", follow);
+  follow();
+}
+
 export async function promote(win) {
   if (!littleWindows.has(win)) {
     return null;
@@ -596,7 +731,7 @@ export async function promote(win) {
     const browser = tab.linkedBrowser;
     // Flush before moving so a newly loaded page survives session restore.
     await lazy.TabStateFlusher.flush(browser);
-    // A normal tab has no use for the page's color.
+    // The main window watches the page again if it shows it.
     watchPageColor(browser, false);
 
     const top = lazy.BrowserWindowTracker.getTopWindow({ private: false });
@@ -1578,7 +1713,15 @@ function onWindowReady(win) {
       console.error("[LittleZen] Window setup failed:", e);
       Cu.reportError(e);
     }
-  } else if (
+  } else if (win.toolbar.visible && win.gZenWorkspaces) {
+    try {
+      replaceMacWindowControls(win);
+    } catch (e) {
+      console.error("[LittleZen] Window controls not replaced:", e);
+    }
+  }
+  if (
+    !littleWindows.has(win) &&
     win.toolbar.visible &&
     win.gZenWorkspaces &&
     !lazy.PrivateBrowsingUtils.isWindowPrivate(win)
@@ -1590,6 +1733,11 @@ function onWindowReady(win) {
       tearOffIntoLittleWindow(win);
     } catch (e) {
       console.error("[LittleZen] Tab tear-off hook not installed:", e);
+    }
+    try {
+      matchSpaceToPage(win);
+    } catch (e) {
+      console.error("[LittleZen] Space theme page color not installed:", e);
     }
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
