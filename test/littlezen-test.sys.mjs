@@ -683,23 +683,29 @@ async function phaseOne(mods) {
     check("the toolbar takes the color along the page's top edge", toolbarColor() === dark, toolbarColor());
     check("buttons and the address turn light on a dark page", brightness(close) > 200 && brightness(win.gURLBar) > 200,
       [win.getComputedStyle(close).color, win.getComputedStyle(win.gURLBar).color]);
-    // Rounded page corners, as from a userChrome.css rule, show what's behind
-    // the page where it meets the toolbar.
-    const rounded = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
-    rounded.textContent = "browser { border-radius: 11px !important; }";
-    doc.documentElement.append(rounded);
+    // Rounded page corners, as from a userChrome.css rule, stay square along
+    // the toolbar. The bottom ones show what's behind the page, which is
+    // white there.
+    const roundedSheet = `data:text/css,${encodeURIComponent("browser { border-radius: 11px !important; }")}`;
+    win.windowUtils.loadSheetUsingURIString(roundedSheet, win.windowUtils.USER_SHEET);
     try {
-      const box = win.gBrowser.selectedBrowser.getBoundingClientRect();
-      const bitmap = await win.browsingContext.currentWindowGlobal.drawSnapshot(new win.DOMRect(box.left, box.top, 2, 2), 1, "magenta");
+      const browser = win.gBrowser.selectedBrowser;
+      const radius = win.getComputedStyle(browser);
+      check("the page's top corners are square under the toolbar",
+        radius.borderTopLeftRadius === "0px" && radius.borderTopRightRadius === "0px" &&
+        radius.borderBottomLeftRadius === "11px" && radius.borderBottomRightRadius === "11px",
+        [radius.borderTopLeftRadius, radius.borderTopRightRadius, radius.borderBottomLeftRadius, radius.borderBottomRightRadius]);
+      const box = browser.getBoundingClientRect();
+      const bitmap = await win.browsingContext.currentWindowGlobal.drawSnapshot(new win.DOMRect(box.left, box.bottom - 2, 2, 2), 1, "magenta");
       const canvas = doc.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
       const context = canvas.getContext("2d");
       context.drawImage(bitmap, 0, 0);
-      const corner = `rgb(${Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3).join(", ")})`;
+      const corner = `rgb(${Array.from(context.getImageData(0, bitmap.height - 1, 1, 1).data).slice(0, 3).join(", ")})`;
       check("rounded page corners show the page's color, not Zen's background", corner === dark, corner);
     } finally {
-      rounded.remove();
+      win.windowUtils.removeSheetUsingURIString(roundedSheet, win.windowUtils.USER_SHEET);
     }
     await scrollTo(500, white, "toolbar followed the page past its header");
     check("scrolling past the header follows the page", toolbarColor() === white, toolbarColor());

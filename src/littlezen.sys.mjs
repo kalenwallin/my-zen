@@ -682,8 +682,8 @@ function showPageColor(win) {
 
 // Paints the toolbar in the page's color, with text and buttons that stay
 // readable on it. An open address bar or palette keeps Zen's colors. The
-// color also fills in behind the page, so rounded page corners don't show
-// Zen's background where the page meets the toolbar.
+// color also fills in behind the page, so its rounded bottom corners don't
+// show Zen's background.
 function matchPageColor(win) {
   const { document, gBrowser } = win;
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
@@ -1625,6 +1625,24 @@ function describeAsNormalWindow() {
   }
 }
 
+// Rounded page corners, from Zen or a userChrome.css rule, leave notches at
+// the window's edges where the page meets a little window's toolbar, so keep
+// the page's top edge straight. userChrome.css is a user sheet, whose
+// !important rules beat any in the document, so this is a user sheet too.
+function squarePageTop(win) {
+  const css = `
+    #tabbrowser-tabbox #tabbrowser-tabpanels .browserSidebarContainer:not(.zen-glance-overlay),
+    #tabbrowser-tabbox #tabbrowser-tabpanels .browserSidebarContainer:not(.zen-glance-overlay) browser {
+      border-top-left-radius: 0 !important;
+      border-top-right-radius: 0 !important;
+    }
+  `;
+  win.windowUtils.loadSheetUsingURIString(
+    `data:text/css,${encodeURIComponent(css)}`,
+    win.windowUtils.USER_SHEET
+  );
+}
+
 function setUpLittleWindow(win) {
   lazy.SessionStore.setCustomWindowValue(win, SESSION_MARK, "true");
   unlockPalette(win);
@@ -1668,6 +1686,7 @@ function setUpLittleWindow(win) {
   showNavigationButtons(win);
   moveWindowFromUrl(win);
   matchPageColor(win);
+  squarePageTop(win);
 }
 
 // Session restore brings popup windows back. Closing them at quit is too late,
