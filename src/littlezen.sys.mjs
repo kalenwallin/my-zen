@@ -89,6 +89,7 @@ const FOLDER_MENU_EXTRAS = [
 ];
 // The menu for the sidebar's empty space, which toolbars share.
 const SIDEBAR_MENU_EXTRAS = [
+  "#zen-panel-ui-live-folder-create",
   "#toolbar-context-reloadSelectedTab",
   "#toolbar-context-reloadSelectedTabs",
   "#toolbar-context-bookmarkSelectedTab",

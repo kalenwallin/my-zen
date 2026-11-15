@@ -1069,13 +1069,13 @@ async function phaseOne(mods) {
     const sidebar = await showSidebar();
     check("the sidebar gets the short context menu",
       sidebar.includes("toolbar-context-openANewTab") && sidebar.includes("zen-context-menu-new-folder-toolbar") &&
-      !sidebar.some(id => /reloadSelected|bookmarkSelected|selectAllTabs|undoCloseTab|tabs-right/.test(id)) && tidy(sidebar),
+      !sidebar.some(id => /live-folder|reloadSelected|bookmarkSelected|selectAllTabs|undoCloseTab|tabs-right/.test(id)) && tidy(sidebar),
       sidebar);
     Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
     try {
       const fullSidebar = await showSidebar();
       check("the short sidebar menu can be turned off",
-        fullSidebar.includes("toolbar-context-reloadSelectedTab") && fullSidebar.includes("toolbar-context-undoCloseTab") &&
+        fullSidebar.includes("toolbar-context-reloadSelectedTab") && fullSidebar.includes("zen-panel-ui-live-folder-create") && fullSidebar.includes("toolbar-context-undoCloseTab") &&
         fullSidebar.includes("zen-toolbar-context-tabs-right"), fullSidebar);
     } finally {
       Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
