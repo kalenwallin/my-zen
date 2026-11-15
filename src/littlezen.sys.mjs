@@ -81,6 +81,22 @@ const MULTI_TAB_MENU_EXTRAS = [
   "#context_bookmarkSelectedTabs",
   "#context_closeDuplicateTabs",
 ];
+const FOLDER_MENU_EXTRAS = [
+  "#context_zenFolderRename",
+  "#context_zenFolderChangeIcon",
+  "#context_zenShareFolder",
+  "#context_zenFolderUnpack",
+];
+// The menu for the sidebar's empty space, which toolbars share.
+const SIDEBAR_MENU_EXTRAS = [
+  "#toolbar-context-reloadSelectedTab",
+  "#toolbar-context-reloadSelectedTabs",
+  "#toolbar-context-bookmarkSelectedTab",
+  "#toolbar-context-bookmarkSelectedTabs",
+  "#toolbar-context-selectAllTabs",
+  "#toolbar-context-undoCloseTab",
+  "#zen-toolbar-context-tabs-right",
+];
 const TINT_ACTOR = "LittleZenTint";
 const WIDTH = 900;
 const HEIGHT = 640;
@@ -506,14 +522,63 @@ function modernizeFolderIcons(win) {
 }
 
 // The tab context menu leaves out the items in TAB_MENU_EXTRAS, and those
-// listed for a single tab or for several selected tabs. macOS shows this menu
-// natively, which follows the hidden attribute rather than CSS. Firefox and Zen set that
+// listed for a single tab or for several selected tabs. A folder's menu leaves
+// out FOLDER_MENU_EXTRAS, and the sidebar's own leaves out SIDEBAR_MENU_EXTRAS.
+// macOS shows these menus natively, which follows the
+// hidden attribute rather than CSS. Firefox and Zen set that
 // attribute on some items every time the menu opens, some of them late, so the
 // items are hidden again whenever one changes while the menu is open. Items
 // hidden here are shown again on close, so turning this off brings them back.
-function shortenTabMenu(win) {
+function shortenTabMenus(win) {
+  const { gBrowser } = win;
+  shortenMenu(win, "tabContextMenu", menu => {
+    const trigger = menu.triggerNode;
+    const tab = trigger?.tab || trigger?.closest?.("tab") || gBrowser.selectedTab;
+    return [...TAB_MENU_EXTRAS, ...(tab?.multiselected ? MULTI_TAB_MENU_EXTRAS : SINGLE_TAB_MENU_EXTRAS)];
+  });
+  shortenMenu(win, "zenFolderActions", () => FOLDER_MENU_EXTRAS);
+  shortenMenu(win, "toolbar-context-menu", () => SIDEBAR_MENU_EXTRAS);
+}
+
+// Zen's folders are tab groups underneath, so Firefox's item for taking a tab
+// out of one says "Remove from Group". Firefox's localization writes that label
+// again whenever the menu opens, so it's replaced whenever it changes while the
+// menu is open, and handed back to the localization for tabs outside folders.
+function nameFolderRemoval(win) {
   const { document, gBrowser } = win;
   const menu = document.getElementById("tabContextMenu");
+  const item = document.getElementById("context_ungroupTab");
+  if (!menu || !item) return;
+  let label = null;
+  let renamed = false;
+  const apply = () => {
+    if (label && item.getAttribute("label") !== label) item.setAttribute("label", label);
+  };
+  const observer = new win.MutationObserver(apply);
+  menu.addEventListener("popupshowing", event => {
+    if (event.target !== menu) return;
+    const trigger = menu.triggerNode;
+    const tab = trigger?.tab || trigger?.closest?.("tab") || gBrowser.selectedTab;
+    const tabs = tab?.multiselected ? gBrowser.selectedTabs : [tab];
+    const folders = new Set(tabs.map(each => each?.group));
+    if (![...folders].every(folder => folder?.isZenFolder)) {
+      label = null;
+      if (renamed) document.l10n.translateElements([item]);
+      renamed = false;
+      return;
+    }
+    label = folders.size > 1 ? "Remove from Folders" : "Remove from Folder";
+    renamed = true;
+    apply();
+    observer.observe(item, { attributes: true, attributeFilter: ["label"] });
+  });
+  menu.addEventListener("popuphidden", event => {
+    if (event.target === menu) observer.disconnect();
+  });
+}
+
+function shortenMenu(win, id, extrasFor) {
+  const menu = win.document.getElementById(id);
   if (!menu) return;
   const hiddenHere = new Set();
   let extras = "";
@@ -547,9 +612,7 @@ function shortenTabMenu(win) {
   });
   menu.addEventListener("popupshowing", event => {
     if (event.target !== menu || !Services.prefs.getBoolPref(SHORT_TAB_MENU_PREF, true)) return;
-    const trigger = menu.triggerNode;
-    const tab = trigger?.tab || trigger?.closest?.("tab") || gBrowser.selectedTab;
-    extras = [...TAB_MENU_EXTRAS, ...(tab?.multiselected ? MULTI_TAB_MENU_EXTRAS : SINGLE_TAB_MENU_EXTRAS)].join(", ");
+    extras = extrasFor(menu).join(", ");
     trim();
     observer.observe(menu, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true });
   });
@@ -1925,9 +1988,14 @@ function onWindowReady(win) {
       console.error("[LittleZen] Window controls not replaced:", e);
     }
     try {
-      shortenTabMenu(win);
+      shortenTabMenus(win);
     } catch (e) {
       console.error("[LittleZen] Tab menu not shortened:", e);
+    }
+    try {
+      nameFolderRemoval(win);
+    } catch (e) {
+      console.error("[LittleZen] Folder removal item not renamed:", e);
     }
   }
   if (

@@ -1025,9 +1025,78 @@ async function phaseOne(mods) {
     } finally {
       Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
     }
+    const folderMenu = main.document.getElementById("zenFolderActions");
+    const showFolder = async () => {
+      const shown = new Promise(resolve => folderMenu.addEventListener("popupshown", resolve, { once: true }));
+      folderMenu.openPopup(first, "after_start");
+      await shown;
+      const visible = [...folderMenu.children].filter(node => !node.hidden)
+        .map(node => node.localName === "menuseparator" ? "---" : node.id);
+      const hidden = new Promise(resolve => folderMenu.addEventListener("popuphidden", resolve, { once: true }));
+      folderMenu.hidePopup();
+      await hidden;
+      return visible;
+    };
+    const folder = await showFolder();
+    check("a folder gets the short context menu",
+      folder.join(" ") === "context_zenFolderUnloadAll context_zenFolderNewSubfolder --- context_zenChangeFolderSpace context_zenFolderToSpace --- context_zenFolderDelete",
+      folder);
+    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    try {
+      const fullFolder = await showFolder();
+      check("the short folder menu can be turned off",
+        fullFolder.includes("context_zenFolderRename") && fullFolder.includes("context_zenFolderUnpack"), fullFolder);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+    }
+    const sidebarMenu = main.document.getElementById("toolbar-context-menu");
+    const showSidebar = async () => {
+      // A right-click on the tab strip, without the mouse.
+      const strip = main.document.getElementById("tabbrowser-tabs");
+      const click = new main.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+      strip.addEventListener("contextmenu", event => event.preventDefault(), { once: true });
+      strip.dispatchEvent(click);
+      const shown = new Promise(resolve => sidebarMenu.addEventListener("popupshown", resolve, { once: true }));
+      sidebarMenu.openPopupAtScreen(main.screenX + 40, main.screenY + 300, true, click);
+      await shown;
+      const visible = [...sidebarMenu.children].filter(node => !node.hidden)
+        .map(node => node.localName === "menuseparator" ? "---" : node.id);
+      const hidden = new Promise(resolve => sidebarMenu.addEventListener("popuphidden", resolve, { once: true }));
+      sidebarMenu.hidePopup();
+      await hidden;
+      return visible;
+    };
+    const sidebar = await showSidebar();
+    check("the sidebar gets the short context menu",
+      sidebar.includes("toolbar-context-openANewTab") && sidebar.includes("zen-context-menu-new-folder-toolbar") &&
+      !sidebar.some(id => /reloadSelected|bookmarkSelected|selectAllTabs|undoCloseTab|tabs-right/.test(id)) && tidy(sidebar),
+      sidebar);
+    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    try {
+      const fullSidebar = await showSidebar();
+      check("the short sidebar menu can be turned off",
+        fullSidebar.includes("toolbar-context-reloadSelectedTab") && fullSidebar.includes("toolbar-context-undoCloseTab") &&
+        fullSidebar.includes("zen-toolbar-context-tabs-right"), fullSidebar);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+    }
     main.gBrowser.clearMultiSelectedTabs();
-    main.gBrowser.removeTab(first);
-    main.gBrowser.removeTab(second);
+    const ungroup = main.document.getElementById("context_ungroupTab");
+    const tabFolder = main.gZenFolders.createFolder([first], { label: "Menu folder" });
+    // Zen turns Firefox's tab groups off by default, which hides this item.
+    Services.prefs.setBoolPref("browser.tabs.groups.enabled", true);
+    try {
+      const inFolder = await show([first]);
+      check("a tab in a folder offers Remove from Folder",
+        inFolder.includes("context_ungroupTab") && !inFolder.includes("context_moveTabToGroup") &&
+        !inFolder.includes("context_moveTabToNewGroup") && ungroup.getAttribute("label") === "Remove from Folder",
+        { inFolder, label: ungroup.getAttribute("label") });
+      await hide();
+    } finally {
+      Services.prefs.clearUserPref("browser.tabs.groups.enabled");
+    }
+    tabFolder.delete();
+    for (const tab of [first, second]) if (tab.isConnected) main.gBrowser.removeTab(tab);
   });
 
   await scenario("routed space", async () => {
