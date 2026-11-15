@@ -43,6 +43,44 @@ const CLIPBOARD_COMMAND = "littlezen:clipboard";
 const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
 const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
 const SPACE_COLOR_PREF = "littlezen.space-theme.page-color";
+const SHORT_TAB_MENU_PREF = "littlezen.tabs.short-context-menu";
+// Tab context menu items that are left out: for any selection, for a single
+// tab, and for several selected tabs.
+const TAB_MENU_EXTRAS = [
+  "#context_openANewTab",
+  "#context_zenMoveToFolder",
+  "#context_moveTabToGroup",
+  "#context_moveTabToNewGroup",
+  "#context_zenSplitTabs",
+  "#context_zen-add-essential",
+  "#context_zen-remove-essential",
+  "#context_zen-edit-tab-title",
+  "#context_zen-edit-tab-icon",
+  "#context_unloadTab",
+  ".share-tab-url-item",
+  "#context_shareSelectedTabs",
+  "#context_selectAllTabs",
+  "#context_sendTabToDevice",
+  "#context_closeTabOptions",
+  "#context_undoCloseTab",
+  "#context_zen-add-domain-to-routing",
+];
+const SINGLE_TAB_MENU_EXTRAS = [
+  "#context_reloadTab",
+  "#context_pinTab",
+  "#context_unpinTab",
+  "#context_askChat",
+  "#context_bookmarkTab",
+  "#context_moveTabOptions",
+  "#context_zen-reset-pinned-tab",
+];
+const MULTI_TAB_MENU_EXTRAS = [
+  "#context_reloadSelectedTabs",
+  "#context_pinSelectedTabs",
+  "#context_unpinSelectedTabs",
+  "#context_bookmarkSelectedTabs",
+  "#context_closeDuplicateTabs",
+];
 const TINT_ACTOR = "LittleZenTint";
 const WIDTH = 900;
 const HEIGHT = 640;
@@ -465,6 +503,62 @@ function modernizeFolderIcons(win) {
     }
   `;
   document.documentElement.appendChild(style);
+}
+
+// The tab context menu leaves out the items in TAB_MENU_EXTRAS, and those
+// listed for a single tab or for several selected tabs. macOS shows this menu
+// natively, which follows the hidden attribute rather than CSS. Firefox and Zen set that
+// attribute on some items every time the menu opens, some of them late, so the
+// items are hidden again whenever one changes while the menu is open. Items
+// hidden here are shown again on close, so turning this off brings them back.
+function shortenTabMenu(win) {
+  const { document, gBrowser } = win;
+  const menu = document.getElementById("tabContextMenu");
+  if (!menu) return;
+  const hiddenHere = new Set();
+  let extras = "";
+  const hide = node => {
+    if (node.hidden) return;
+    node.hidden = true;
+    hiddenHere.add(node);
+  };
+  const trim = () => {
+    for (const node of menu.querySelectorAll(`:scope > :is(${extras})`)) hide(node);
+    // Keep one separator between groups that still have items.
+    let hasItems = false;
+    let trailing = null;
+    for (const node of menu.children) {
+      if (node.hidden) continue;
+      if (node.localName !== "menuseparator") {
+        hasItems = true;
+        trailing = null;
+      } else if (hasItems) {
+        hasItems = false;
+        trailing = node;
+      } else {
+        hide(node);
+      }
+    }
+    if (trailing) hide(trailing);
+  };
+  const observer = new win.MutationObserver(() => {
+    trim();
+    observer.takeRecords();
+  });
+  menu.addEventListener("popupshowing", event => {
+    if (event.target !== menu || !Services.prefs.getBoolPref(SHORT_TAB_MENU_PREF, true)) return;
+    const trigger = menu.triggerNode;
+    const tab = trigger?.tab || trigger?.closest?.("tab") || gBrowser.selectedTab;
+    extras = [...TAB_MENU_EXTRAS, ...(tab?.multiselected ? MULTI_TAB_MENU_EXTRAS : SINGLE_TAB_MENU_EXTRAS)].join(", ");
+    trim();
+    observer.observe(menu, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true });
+  });
+  menu.addEventListener("popuphidden", event => {
+    if (event.target !== menu) return;
+    observer.disconnect();
+    for (const node of hiddenHere) node.hidden = false;
+    hiddenHere.clear();
+  });
 }
 
 // Back, forward and reload follow the close button. They're Firefox's own
@@ -1829,6 +1923,11 @@ function onWindowReady(win) {
       replaceMacWindowControls(win);
     } catch (e) {
       console.error("[LittleZen] Window controls not replaced:", e);
+    }
+    try {
+      shortenTabMenu(win);
+    } catch (e) {
+      console.error("[LittleZen] Tab menu not shortened:", e);
     }
   }
   if (

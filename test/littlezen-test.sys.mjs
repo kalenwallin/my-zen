@@ -966,6 +966,70 @@ async function phaseOne(mods) {
     main.focus();
   });
 
+  await scenario("tab context menu", async () => {
+    const menu = main.document.getElementById("tabContextMenu");
+    const loaded = (tab, link) => wait(() => tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded`);
+    const first = main.gBrowser.addTrustedTab(url("multi-menu-first"));
+    const second = main.gBrowser.addTrustedTab(url("multi-menu-second"));
+    await Promise.all([loaded(first, url("multi-menu-first")), loaded(second, url("multi-menu-second"))]);
+    const show = async tabs => {
+      main.gBrowser.selectedTab = tabs[0];
+      main.gBrowser.clearMultiSelectedTabs();
+      if (tabs.length > 1) main.gBrowser.selectedTabs = tabs;
+      const shown = new Promise(resolve => menu.addEventListener("popupshown", resolve, { once: true }));
+      menu.openPopup(tabs[0], "after_start");
+      await shown;
+      // Late updates, such as the device list, have had time to land.
+      await new Promise(resolve => main.setTimeout(resolve, 300));
+      return [...menu.children].filter(node => !node.hidden)
+        .map(node => node.localName === "menuseparator" ? "---" : node.id || node.className);
+    };
+    const hide = async () => {
+      const hidden = new Promise(resolve => menu.addEventListener("popuphidden", resolve, { once: true }));
+      menu.hidePopup();
+      await hidden;
+    };
+    const items = shown => shown.filter(id => id !== "---").join(" ");
+    const tidy = shown => shown[0] !== "---" && shown.at(-1) !== "---" &&
+      !shown.some((id, i) => id === "---" && shown[i + 1] === "---");
+    const single = await show([first]);
+    await hide();
+    check("a single tab gets the short context menu",
+      items(single) === "context_toggleMuteTab context_duplicateTab context_reopenInContainer context_closeTab context_closeDuplicateTabs" && tidy(single),
+      single);
+    const several = await show([first, second]);
+    await hide();
+    check("several selected tabs get the short context menu",
+      items(several) === "context_toggleMuteSelectedTabs context_duplicateTabs context_moveTabOptions context_reopenInContainer context_closeTab" && tidy(several),
+      several);
+    const again = await show([first]);
+    await hide();
+    check("the single-tab menu is the same after the multi-tab one", again.join(" ") === single.join(" "), { single, again });
+    main.gBrowser.pinTab(first);
+    const pinned = await show([first]);
+    await hide();
+    check("a pinned tab keeps Edit Pinned URL",
+      items(pinned) === "context_toggleMuteTab context_duplicateTab context_reopenInContainer context_closeTab context_closeDuplicateTabs context_zen-edit-pinned-page" && tidy(pinned),
+      pinned);
+    main.gBrowser.unpinTab(first);
+    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    try {
+      const full = await show([first, second]);
+      await hide();
+      const fullSingle = await show([first]);
+      await hide();
+      check("the short menu can be turned off",
+        full.includes("context_openANewTab") && full.includes("context_reloadSelectedTabs") &&
+        fullSingle.includes("context_reloadTab") && fullSingle.includes("context_pinTab") && fullSingle.includes("context_undoCloseTab"),
+        { full, fullSingle });
+    } finally {
+      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+    }
+    main.gBrowser.clearMultiSelectedTabs();
+    main.gBrowser.removeTab(first);
+    main.gBrowser.removeTab(second);
+  });
+
   await scenario("routed space", async () => {
     const identity = ContextualIdentityService.create("Little Zen test", "fingerprint", "blue");
     const routed = await main.gZenWorkspaces.createAndSaveWorkspace("Routed");
