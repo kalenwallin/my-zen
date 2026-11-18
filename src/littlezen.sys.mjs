@@ -14,6 +14,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   AddonManager: "resource://gre/modules/AddonManager.sys.mjs",
   BrowserDOMWindow: "resource:///modules/BrowserDOMWindow.sys.mjs",
   BrowserWindowTracker: "resource:///modules/BrowserWindowTracker.sys.mjs",
+  CustomKeys: "moz-src:///browser/components/customkeys/CustomKeys.sys.mjs",
   ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
   gZenSpaceRoutingManager:
     "resource:///modules/zen/spacerouting/ZenSpaceRoutingManager.sys.mjs",
@@ -44,6 +45,8 @@ const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
 const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
 const SPACE_COLOR_PREF = "littlezen.space-theme.page-color";
 const SHORT_TAB_MENU_PREF = "littlezen.tabs.short-context-menu";
+const DUPLICATE_KEY_PREF = "littlezen.tabs.duplicate-shortcut";
+const PAGE_BORDER_PREF = "littlezen.page-border";
 // Tab context menu items that are left out: for any selection, for a single
 // tab, and for several selected tabs.
 const TAB_MENU_EXTRAS = [
@@ -320,9 +323,56 @@ function onWindowOpened(win) {
       } catch (e) {
         console.error("[LittleZen] Leaving the popup as it is:", e);
       }
+      try {
+        bindDuplicateTabKey(win);
+      } catch (e) {
+        console.error("[LittleZen] ⌘⇧K not bound to Duplicate Tab:", e);
+      }
     },
     { once: true }
   );
+}
+
+// ⌘⇧K duplicates the selected tab. Zen ships its Duplicate Tab key unbound and
+// gives ⌘⇧K to Close All Unpinned Tabs, so move it over. This runs before
+// Firefox applies about:keyboard, which takes the bindings it finds then as
+// the defaults, so a binding set there still wins and Reset returns to these.
+// A key about:keyboard has already customized in this session is its to keep.
+// The key is reserved, as ⌘W and ⌘T are, so pages can't take it. Many catch
+// ⌘K for a search box and take ⌘⇧K with it.
+function bindDuplicateTabKey(win) {
+  if (
+    win.location.href !== AppConstants.BROWSER_CHROME_URL ||
+    !Services.prefs.getBoolPref(DUPLICATE_KEY_PREF, true)
+  ) {
+    return;
+  }
+  const doc = win.document;
+  const duplicate = doc.getElementById("zen-duplicate-tab");
+  if (duplicate?.localName !== "key") {
+    throw new Error("Zen's Duplicate Tab key is gone");
+  }
+  const customized = key => !!lazy.CustomKeys.getDefaultKey(key.id);
+  const closeUnpinned = doc.getElementById("zen-close-all-unpinned-tabs");
+  if (
+    closeUnpinned?.getAttribute("key")?.toUpperCase() === "K" &&
+    closeUnpinned.getAttribute("modifiers") === "accel,shift" &&
+    !customized(closeUnpinned)
+  ) {
+    closeUnpinned.removeAttribute("key");
+    closeUnpinned.removeAttribute("modifiers");
+  }
+  if (!customized(duplicate)) {
+    duplicate.removeAttribute("keycode");
+    duplicate.setAttribute("key", "K");
+    duplicate.setAttribute("modifiers", "accel,shift");
+  }
+  duplicate.setAttribute("reserved", "true");
+  // Gecko reads a keyset's keys only when the keyset is inserted.
+  const keyset = duplicate.parentElement;
+  const { parentNode, nextSibling } = keyset;
+  keyset.remove();
+  parentNode.insertBefore(keyset, nextSibling);
 }
 
 // This runs before Firefox sets up the window and lays it out, so the popup
@@ -492,12 +542,20 @@ function fillMainToolbar(win) {
   update();
 }
 
-// Restyle Zen's own folder SVG, retaining its custom symbol and active dots.
-// Existing and newly created folders use the same open/closed state as before.
-function modernizeFolderIcons(win) {
+function styleSidebar(win) {
   const { document } = win;
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
+    @media (forced-colors: none) {
+      /* Let the favicon layer that colors the outline show through the fill. */
+      .tabbrowser-tab[zen-essential="true"][visuallyselected][image]:not([image=""])
+        > .tab-stack > .tab-background {
+        --zen-essential-tab-selected-bg: rgb(255 255 255 / 12%);
+        --zen-essential-tab-selected-bg-hover: rgb(255 255 255 / 18%);
+      }
+    }
+
+    /* Restyle Zen's folder SVG, keeping its custom symbol and active dots. */
     zen-folder > .tab-group-label-container > .tab-group-folder-icon > svg {
       filter: none;
       transform: translate(-1px, -1px) !important;
@@ -960,6 +1018,58 @@ function matchSpaceToPage(win) {
   });
   gBrowser.tabContainer.addEventListener("TabSelect", follow);
   follow();
+}
+
+// A thin line around the page sets it apart from the sidebar and toolbar,
+// which can share its color once the space theme follows the page. Compact
+// mode hides them, so the page goes without it there. The line is a shade of
+// the sidebar's text color, so it shows on light and dark pages. It's in a
+// user sheet, so Zen's own outlines, such as split view's around the active
+// page, still win.
+//
+// Zen rounds the box around the page, so the line goes outside that box. With
+// no space around the page, Zen leaves the box square, and whatever rounds
+// the page, such as a userChrome.css rule, rounds the browser instead. The
+// box clips anything outside the browser, so the line goes just inside its
+// edge, where it follows that rounding.
+function outlinePage(win) {
+  const css = `
+    :root {
+      --little-zen-page-border: color-mix(in srgb, var(--toolbox-textcolor) 15%, transparent);
+    }
+    :root[little-zen-page-color] {
+      --little-zen-page-border: color-mix(in srgb, var(--little-zen-page-text) 15%, transparent);
+    }
+    :root[little-zen-page-border]:not([zen-compact-mode="true"], [inDOMFullscreen="true"]) {
+      &:not([zen-no-padding="true"]) #tabbrowser-tabpanels
+        .browserSidebarContainer:not(.zen-glance-overlay) {
+        outline: 1px solid var(--little-zen-page-border);
+      }
+      &[zen-no-padding="true"] #tabbrowser-tabpanels
+        .browserSidebarContainer:not(.zen-glance-overlay, #tabbrowser-tabpanels[zen-split-view="true"] > .deck-selected)
+        browser[type="content"] {
+        outline: 1px solid var(--little-zen-page-border);
+        outline-offset: -1px;
+      }
+    }
+  `;
+  win.windowUtils.loadSheetUsingURIString(
+    `data:text/css,${encodeURIComponent(css)}`,
+    win.windowUtils.USER_SHEET
+  );
+  const root = win.document.documentElement;
+  const sync = () =>
+    root.toggleAttribute(
+      "little-zen-page-border",
+      Services.prefs.getBoolPref(PAGE_BORDER_PREF, true)
+    );
+  sync();
+  Services.prefs.addObserver(PAGE_BORDER_PREF, sync);
+  win.addEventListener(
+    "unload",
+    () => Services.prefs.removeObserver(PAGE_BORDER_PREF, sync),
+    { once: true }
+  );
 }
 
 export async function promote(win) {
@@ -1979,9 +2089,9 @@ function onWindowReady(win) {
     }
   } else if (win.toolbar.visible && win.gZenWorkspaces) {
     try {
-      modernizeFolderIcons(win);
+      styleSidebar(win);
     } catch (e) {
-      console.error("[LittleZen] Folder icons not restyled:", e);
+      console.error("[LittleZen] Sidebar not restyled:", e);
     }
     try {
       replaceMacWindowControls(win);
@@ -1997,6 +2107,11 @@ function onWindowReady(win) {
       nameFolderRemoval(win);
     } catch (e) {
       console.error("[LittleZen] Folder removal item not renamed:", e);
+    }
+    try {
+      outlinePage(win);
+    } catch (e) {
+      console.error("[LittleZen] Page border not added:", e);
     }
   }
   if (

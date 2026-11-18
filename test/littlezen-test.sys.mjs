@@ -83,6 +83,8 @@ function modules() {
     ...ChromeUtils.importESModule("moz-src:///toolkit/components/search/SearchService.sys.mjs"),
     ...ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"),
     ...ChromeUtils.importESModule("resource:///modules/ExtensionPopups.sys.mjs"),
+    ...ChromeUtils.importESModule("moz-src:///browser/components/customkeys/CustomKeys.sys.mjs"),
+    ...ChromeUtils.importESModule("resource:///modules/zen/kbs/ZenKeyboardShortcuts.sys.mjs"),
   };
 }
 
@@ -227,6 +229,29 @@ function pressCommandLeft(win) {
   tip.keydown(left);
   tip.keyup(left);
   tip.keyup(meta);
+}
+
+// A trusted ⌘⇧K, the same way.
+function pressCommandShiftK(win) {
+  const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
+  if (!tip.beginInputTransactionForTests(win)) {
+    throw new Error("No input transaction for ⌘⇧K");
+  }
+  const meta = new win.KeyboardEvent("", { key: "Meta", code: "MetaLeft", keyCode: win.KeyboardEvent.DOM_VK_META });
+  const shift = new win.KeyboardEvent("", { key: "Shift", code: "ShiftLeft", keyCode: win.KeyboardEvent.DOM_VK_SHIFT });
+  const k = new win.KeyboardEvent("", { key: "K", code: "KeyK", keyCode: win.KeyboardEvent.DOM_VK_K });
+  tip.keydown(meta);
+  tip.keydown(shift);
+  tip.keydown(k);
+  tip.keyup(k);
+  tip.keyup(shift);
+  tip.keyup(meta);
+}
+
+// A <key>'s binding as "modifiers+key", or "+" when it has none.
+function keyBinding(win, id) {
+  const key = win.document.getElementById(id);
+  return `${key.getAttribute("modifiers") ?? ""}+${key.getAttribute("key") ?? ""}`;
 }
 
 function harness(mods) {
@@ -821,6 +846,19 @@ async function phaseOne(mods) {
     check("sidebar text turns light on a dark page", brightness(label(darkTab)) > 200 && main.getComputedStyle(toolbox).colorScheme === "dark",
       [main.getComputedStyle(label(darkTab)).color, main.getComputedStyle(toolbox).colorScheme]);
     check("the main window x turns light on a dark page", brightness(doc.getElementById("little-zen-close")) > 200);
+    // The selected page's outline as [style, width, [r, g, b, alpha]].
+    const pageBorder = () => {
+      const style = main.getComputedStyle(main.gBrowser.selectedBrowser.closest(".browserSidebarContainer"));
+      const color = style.outlineColor;
+      const [r, g, b, a = 1] = color.match(/[\d.]+/g).map(Number);
+      const scale = color.startsWith("color(") ? 255 : 1;
+      return [style.outlineStyle, style.outlineWidth, [r * scale, g * scale, b * scale, a]];
+    };
+    const faint = ([, , [, , , alpha]]) => alpha > 0.05 && alpha < 0.3;
+    const level = ([, , [r, g, b]]) => (r + g + b) / 3;
+    check("a thin light line sets a dark page apart from the chrome",
+      pageBorder()[0] === "solid" && pageBorder()[1] === "1px" && faint(pageBorder()) && level(pageBorder()) > 200, pageBorder());
+    await snapshot(main, resultPath("page-border.png"));
 
     // This page turns its header red while it's in the background.
     const lightTab = main.gBrowser.addTrustedTab(page(white, `setTimeout(() => h.style.background = "${red}", 2500)`));
@@ -830,6 +868,7 @@ async function phaseOne(mods) {
     check("sidebar text turns dark on a light page", brightness(label(lightTab)) < 60 && main.getComputedStyle(toolbox).colorScheme === "light",
       [main.getComputedStyle(label(lightTab)).color, main.getComputedStyle(toolbox).colorScheme]);
     check("the main window x turns dark on a light page", brightness(doc.getElementById("little-zen-close")) < 60);
+    check("the line around a light page is dark", faint(pageBorder()) && level(pageBorder()) < 60, pageBorder());
     check("the space's own theme stays as it is", JSON.stringify(main.gZenWorkspaces.getActiveWorkspace().theme) === savedTheme &&
       background.style.getPropertyValue("--zen-main-browser-background") === zenBackground);
     main.gBrowser.selectedTab = darkTab;
@@ -860,6 +899,62 @@ async function phaseOne(mods) {
     }
     await wait(() => frameColor() === red, "page color back on in the main window");
     check("turning the pref back on follows the page again", frameColor() === red, frameColor());
+
+    // Zen ignores a toggle while compact mode is still animating.
+    const compact = main.gZenCompactModeManager.preference;
+    const settled = () => !root.hasAttribute("zen-compact-animating");
+    main.gZenCompactModeManager.preference = true;
+    try {
+      await wait(() => root.getAttribute("zen-compact-mode") === "true" && settled(), "compact mode on");
+      check("compact mode leaves the page without a line", pageBorder()[0] === "none", pageBorder());
+    } finally {
+      main.gZenCompactModeManager.preference = compact;
+      await wait(() => main.gZenCompactModeManager.preference === compact && root.getAttribute("zen-compact-mode") !== "true" && settled(), "compact mode off");
+    }
+    check("the line comes back with compact mode off", pageBorder()[0] === "solid", pageBorder());
+    Services.prefs.setBoolPref("littlezen.page-border", false);
+    try {
+      check("the page line can be turned off", pageBorder()[0] === "none", pageBorder());
+    } finally {
+      Services.prefs.clearUserPref("littlezen.page-border");
+    }
+    check("turning the page line back on restores it", pageBorder()[0] === "solid", pageBorder());
+
+    // With no element separation, Zen leaves the page's box square, and a
+    // userChrome.css rule like this one rounds the browser instead.
+    main.gBrowser.selectedTab = darkTab;
+    await wait(() => frameColor() === dark, "dark page selected again");
+    const separation = "zen.theme.content-element-separation";
+    const roundedSheet = `data:text/css,${encodeURIComponent("browser { border-radius: 11px !important; }")}`;
+    Services.prefs.setIntPref(separation, 0);
+    main.windowUtils.loadSheetUsingURIString(roundedSheet, main.windowUtils.USER_SHEET);
+    try {
+      await wait(() => root.getAttribute("zen-no-padding") === "true", "no element separation");
+      const browser = main.gBrowser.selectedBrowser;
+      const style = main.getComputedStyle(browser);
+      check("with no element separation, the line follows the browser's own rounding",
+        pageBorder()[0] === "none" && style.outlineStyle === "solid" && style.outlineWidth === "1px" &&
+        style.outlineOffset === "-1px" && style.borderTopLeftRadius === "11px",
+        [pageBorder()[0], style.outlineStyle, style.outlineWidth, style.outlineOffset, style.borderTopLeftRadius]);
+      // The line sits inside the browser's edge, so it has to paint over the page.
+      const box = browser.getBoundingClientRect();
+      const bitmap = await main.browsingContext.currentWindowGlobal.drawSnapshot(new main.DOMRect(box.left, box.top + 40, 3, 1), 1, "magenta");
+      const canvas = doc.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const pixel = x => Array.from(context.getImageData(x, 0, 1, 1).data).slice(0, 3);
+      const sum = rgb => rgb.reduce((a, b) => a + b);
+      check("the line paints over the page's edge", sum(pixel(0)) > sum(pixel(bitmap.width - 1)) + 15,
+        [pixel(0), pixel(bitmap.width - 1)]);
+      await snapshot(main, resultPath("page-border-no-separation.png"));
+    } finally {
+      main.windowUtils.removeSheetUsingURIString(roundedSheet, main.windowUtils.USER_SHEET);
+      Services.prefs.clearUserPref(separation);
+    }
+    await wait(() => !root.hasAttribute("zen-no-padding"), "element separation restored");
+    check("with element separation back, the line goes around Zen's box again", pageBorder()[0] === "solid", pageBorder());
 
     main.gZenWorkspaces.selectEmptyTab();
     await wait(() => frameColor() === null, "empty tab shows the space theme");
@@ -1097,6 +1192,83 @@ async function phaseOne(mods) {
     }
     tabFolder.delete();
     for (const tab of [first, second]) if (tab.isConnected) main.gBrowser.removeTab(tab);
+  });
+
+  await scenario("duplicate tab shortcut", async () => {
+    const { CustomKeys, ZenKeyboardShortcuts } = mods;
+    const loaded = (tab, link) => wait(() => tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded`);
+    check("⌘⇧K is bound to Duplicate Tab", keyBinding(main, "zen-duplicate-tab") === "accel,shift+K", keyBinding(main, "zen-duplicate-tab"));
+    check("Close All Unpinned Tabs gives up ⌘⇧K", keyBinding(main, "zen-close-all-unpinned-tabs") === "+", keyBinding(main, "zen-close-all-unpinned-tabs"));
+    const shown = ZenKeyboardShortcuts.getShortcutDisplayFromCommand(main, "Browser:DuplicateTab");
+    check("the ⌘T palette shows ⌘⇧K for Duplicate Tab", /⇧.*⌘.*K|⌘.*⇧.*K/.test(shown ?? ""), shown);
+
+    const other = main.gBrowser.addTrustedTab(url("duplicate-other"));
+    const tab = main.gBrowser.addTrustedTab(url("duplicate-me"));
+    main.gBrowser.selectedTab = tab;
+    await Promise.all([loaded(other, url("duplicate-other")), loaded(tab, url("duplicate-me"))]);
+    pressCommandShiftK(main);
+    await wait(() => main.gBrowser.selectedTab !== tab, "duplicate selected");
+    const copy = main.gBrowser.selectedTab;
+    await loaded(copy, url("duplicate-me"));
+    check("⌘⇧K duplicates the selected tab and selects the copy",
+      copy !== tab && tab.isConnected && copy.linkedBrowser.currentURI.spec === url("duplicate-me"),
+      copy.linkedBrowser.currentURI.spec);
+    check("⌘⇧K leaves the other unpinned tabs open", other.isConnected && !other.closing);
+
+    // Like a site's ⌘K search box, which catches ⌘⇧K too.
+    const greedy = main.gBrowser.addTrustedTab(`data:text/html,${encodeURIComponent(
+      `<title>greedy</title><script>addEventListener("keydown", e => { if (e.metaKey && e.key.toLowerCase() === "k") e.preventDefault(); }, true)</script>`)}`);
+    main.gBrowser.selectedTab = greedy;
+    await wait(() => greedy.linkedBrowser.browsingContext?.currentWindowGlobal?.documentTitle === "greedy", "greedy page loaded");
+    greedy.linkedBrowser.focus();
+    pressCommandShiftK(main);
+    await wait(() => main.gBrowser.selectedTab !== greedy, "duplicate of a page that catches ⌘K");
+    const greedyCopy = main.gBrowser.selectedTab;
+    check("a page that catches ⌘K can't stop ⌘⇧K", greedyCopy !== greedy &&
+      main.document.getElementById("zen-duplicate-tab").getAttribute("reserved") === "true");
+    for (const t of [greedy, greedyCopy]) if (t.isConnected) main.gBrowser.removeTab(t);
+    main.gBrowser.selectedTab = tab;
+
+    const win = await openLittle(url("duplicate-little"));
+    win.focus();
+    pressCommandShiftK(win);
+    await wait(() => win.gBrowser.tabs.length === 2 &&
+      win.gBrowser.tabs.every(t => t.linkedBrowser.currentURI.spec === url("duplicate-little")), "duplicate in the little window");
+    check("⌘⇧K in a little window duplicates the page there",
+      win.gBrowser.tabs.length === 2 && win.gBrowser.selectedTab !== win.gBrowser.tabs[0] &&
+      win.gBrowser.tabs.every(t => t.linkedBrowser.currentURI.spec === url("duplicate-little")) &&
+      !tabFor(main, url("duplicate-little")),
+      win.gBrowser.tabs.map(t => t.linkedBrowser.currentURI.spec));
+    win.close();
+    await wait(() => win.closed, "little window closed");
+    main.focus();
+
+    Services.prefs.setBoolPref("littlezen.tabs.duplicate-shortcut", false);
+    try {
+      const plain = main.OpenBrowserWindow();
+      await wait(() => plain.gBrowserInit?.delayedStartupFinished, "window without the shortcut ready");
+      check("with the pref off, new windows keep Zen's keys",
+        keyBinding(plain, "zen-duplicate-tab") === "+" && keyBinding(plain, "zen-close-all-unpinned-tabs") === "accel,shift+K",
+        [keyBinding(plain, "zen-duplicate-tab"), keyBinding(plain, "zen-close-all-unpinned-tabs")]);
+      plain.close();
+      await wait(() => plain.closed, "window without the shortcut closed");
+    } finally {
+      Services.prefs.clearUserPref("littlezen.tabs.duplicate-shortcut");
+    }
+
+    // Phase two checks that this survives a restart, then resets it.
+    CustomKeys.changeKey("zen-duplicate-tab", { modifiers: "accel,shift", key: "J" });
+    check("about:keyboard can rebind Duplicate Tab", keyBinding(main, "zen-duplicate-tab") === "accel,shift+J", keyBinding(main, "zen-duplicate-tab"));
+    check("about:keyboard shows ⌘⇧K as Duplicate Tab's default",
+      JSON.stringify(CustomKeys.getDefaultKey("zen-duplicate-tab")) === JSON.stringify({ modifiers: "accel,shift", key: "K" }),
+      CustomKeys.getDefaultKey("zen-duplicate-tab"));
+    const rebound = main.OpenBrowserWindow();
+    await wait(() => rebound.gBrowserInit?.delayedStartupFinished && keyBinding(rebound, "zen-duplicate-tab") === "accel,shift+J", "new window takes the about:keyboard binding");
+    check("a new window keeps the about:keyboard binding", keyBinding(rebound, "zen-duplicate-tab") === "accel,shift+J", keyBinding(rebound, "zen-duplicate-tab"));
+    rebound.close();
+    await wait(() => rebound.closed, "rebound window closed");
+    for (const t of [tab, copy, other]) if (t.isConnected) main.gBrowser.removeTab(t);
+    main.focus();
   });
 
   await scenario("routed space", async () => {
@@ -2197,6 +2369,21 @@ async function phaseTwo(mods) {
     const tab = saved.find(t => t.url === url("routed"));
     check("a tab promoted into a routed space survives a restart", !!tab, urls);
     check("it stays in that space and container", tab?.space === routed.space && tab?.container === routed.container, tab);
+  });
+
+  await scenario("duplicate tab shortcut after restart", async () => {
+    const { CustomKeys } = mods;
+    const [main] = browserWindows();
+    await wait(() => keyBinding(main, "zen-duplicate-tab") === "accel,shift+J", "about:keyboard binding applied");
+    check("an about:keyboard binding for Duplicate Tab survives a restart",
+      keyBinding(main, "zen-duplicate-tab") === "accel,shift+J", keyBinding(main, "zen-duplicate-tab"));
+    check("⌘⇧K is still Duplicate Tab's default after a restart",
+      JSON.stringify(CustomKeys.getDefaultKey("zen-duplicate-tab")) === JSON.stringify({ modifiers: "accel,shift", key: "K" }),
+      CustomKeys.getDefaultKey("zen-duplicate-tab"));
+    CustomKeys.resetKey("zen-duplicate-tab");
+    check("Reset in about:keyboard returns Duplicate Tab to ⌘⇧K",
+      keyBinding(main, "zen-duplicate-tab") === "accel,shift+K" && keyBinding(main, "zen-close-all-unpinned-tabs") === "+",
+      [keyBinding(main, "zen-duplicate-tab"), keyBinding(main, "zen-close-all-unpinned-tabs")]);
   });
 
   await scenario("promote with no main window", async () => {
