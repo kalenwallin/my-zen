@@ -546,12 +546,18 @@ function styleSidebar(win) {
   const { document } = win;
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
-    @media (forced-colors: none) {
-      /* Let the favicon layer that colors the outline show through the fill. */
-      .tabbrowser-tab[zen-essential="true"][visuallyselected][image]:not([image=""])
-        > .tab-stack > .tab-background {
-        --zen-essential-tab-selected-bg: rgb(255 255 255 / 12%);
-        --zen-essential-tab-selected-bg-hover: rgb(255 255 255 / 18%);
+    @media (forced-colors: none) and -moz-pref("zen.theme.essentials-favicon-bg") {
+      .tabbrowser-tab[zen-essential="true"][visuallyselected][image]:not([image=""]) {
+        /* Let the favicon layer that colors the outline show through the fill. */
+        & > .tab-stack > .tab-background {
+          --zen-essential-tab-selected-bg: rgb(255 255 255 / 12%);
+          --zen-essential-tab-selected-bg-hover: rgb(255 255 255 / 18%);
+        }
+
+        /* Give the favicon an edge when it blends into its own color. */
+        & .tab-icon-image {
+          filter: drop-shadow(0 0 1px rgb(0 0 0 / 80%));
+        }
       }
     }
 
