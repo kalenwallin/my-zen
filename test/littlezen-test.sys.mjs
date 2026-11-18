@@ -1040,6 +1040,56 @@ async function phaseOne(mods) {
       main.getComputedStyle(findBar).position);
     check("the find bar sits in the page's top right corner", inCorner(box), box);
     check("opening the find bar leaves the page's size alone", box.pageHeight === pageHeight, [box.pageHeight, pageHeight]);
+    await sleep(1000);
+    check("a page with no vivid color keeps Zen's accent", !findBar.hasAttribute("little-zen-page-accent") &&
+      !findBar.style.getPropertyValue("--little-zen-find-accent"), findBar.style.getPropertyValue("--little-zen-find-accent"));
+
+    // The card wears the sidebar and toolbar's colors, here the page's.
+    const root = main.document.documentElement;
+    const toolbox = main.document.getElementById("navigator-toolbox");
+    const colors = (win, node) => [win.getComputedStyle(node).backgroundColor, win.getComputedStyle(node).color];
+    const pageColored = (win, bar) => colors(win, bar)[0] === win.document.documentElement.style.getPropertyValue("--little-zen-page-color");
+    await wait(() => root.hasAttribute("little-zen-page-color") && pageColored(main, findBar), "find bar took the sidebar's page color");
+    await sleep(400);
+    check("the find bar takes the sidebar's color and text color",
+      pageColored(main, findBar) && colors(main, findBar)[1] === main.getComputedStyle(toolbox).color,
+      [colors(main, findBar), root.style.getPropertyValue("--little-zen-page-color"), main.getComputedStyle(toolbox).color]);
+
+    // With the page's color off, the sidebar shows Zen's theme, here a
+    // gradient across the window. The card shows it as it is at the window's
+    // top right corner.
+    const zenBackground = main.document.getElementById("zen-browser-background");
+    const savedBackground = zenBackground.style.getPropertyValue("--zen-main-browser-background");
+    Services.prefs.setBoolPref("littlezen.space-theme.page-color", false);
+    try {
+      await wait(() => !root.hasAttribute("little-zen-page-color"), "sidebar back on Zen's theme");
+      zenBackground.style.setProperty("--zen-main-browser-background",
+        "linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255)) 0 0 / 100% 100% no-repeat");
+      await wait(() => main.getComputedStyle(findBar, "::before").backgroundImage.startsWith("linear-gradient(90deg"), "find bar took Zen's gradient");
+      await sleep(400);
+      const bar = findBar.getBoundingClientRect();
+      const x = Math.round(bar.left + 3);
+      const y = Math.round(bar.top + bar.height / 2);
+      const bitmap = await main.browsingContext.currentWindowGlobal.drawSnapshot(new main.DOMRect(x, y, 1, 1), 1, "white");
+      const canvas = main.document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      const pixel = Array.from(canvas.getContext("2d").getImageData(0, 0, 1, 1).data).slice(0, 3);
+      const along = (x + 0.5 - (bar.right - main.innerWidth)) / main.innerWidth;
+      const expected = [255 * (1 - along), 0, 255 * along];
+      check("the card shows Zen's gradient as it is at the window's top right corner",
+        pixel.every((value, i) => Math.abs(value - expected[i]) < 16), [pixel, expected.map(Math.round)]);
+      await snapshot(main, resultPath("find-bar-zen-theme.png"));
+    } finally {
+      if (savedBackground) {
+        zenBackground.style.setProperty("--zen-main-browser-background", savedBackground);
+      } else {
+        zenBackground.style.removeProperty("--zen-main-browser-background");
+      }
+      Services.prefs.clearUserPref("littlezen.space-theme.page-color");
+    }
+    await wait(() => pageColored(main, findBar), "find bar back on the page's color");
 
     search(main, findBar, "apple");
     await wait(() => count(findBar).getAttribute("value") === "1/3", "find bar counted the matches");
@@ -1093,10 +1143,48 @@ async function phaseOne(mods) {
     search(little, littleBar, "apple");
     await wait(() => count(littleBar).getAttribute("value") === "1/3", "little window find bar counted the matches");
     check("a little window's find bar counts matches", count(littleBar).getAttribute("value") === "1/3");
+    await wait(() => pageColored(little, littleBar), "little window find bar took the toolbar's page color");
+    check("a little window's find bar takes the toolbar's color", pageColored(little, littleBar), colors(little, littleBar));
     await snapshot(little, resultPath("find-bar-little.png"));
     little.close();
     await wait(() => little.closed, "find bar little window closed");
     main.focus();
+
+    // A big purple shape is the page's accent. The tiny red dot is too small.
+    const accentPage = `data:text/html,${encodeURIComponent(
+      `<!doctype html><body style="margin:0;background:#1e1e2e;color:#ccc;font:16px sans-serif"><p>apple</p>` +
+      `<div style="width:240px;height:240px;margin:120px;border-radius:50%;background:#6d4bd8"></div>` +
+      `<div style="width:6px;height:6px;background:#f00"></div>`)}`;
+    const accentTab = main.gBrowser.addTrustedTab(accentPage);
+    main.gBrowser.selectedTab = accentTab;
+    await wait(() => accentTab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === accentPage, "accent page loaded");
+    await sleep(500);
+    const accentBar = await openFind(main, "find bar opened on the accent page");
+    await wait(() => accentBar.hasAttribute("little-zen-page-accent"), "find bar took the page's accent");
+    // Mixed colors come back as color(srgb r g b / a), with channels from 0 to 1.
+    const rgb = value => value.match(/[\d.]+/g).slice(0, 3)
+      .map(channel => Math.round(Number(channel) * (value.startsWith("color(") ? 255 : 1)));
+    const accent = rgb(accentBar.style.getPropertyValue("--little-zen-find-accent"));
+    const [r, g, b] = accent;
+    check("the find bar's accent is the page's purple", b > r && r > g && b - g > 60, accent);
+    const card = rgb(main.getComputedStyle(accentBar).backgroundColor);
+    const lum = ([red, green, blue]) => [red, green, blue].map(v => {
+      v /= 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (Math.max(lum(accent), lum(card)) + 0.05) / (Math.min(lum(accent), lum(card)) + 0.05);
+    check("the page's accent is lightened to stand out on a dark card", ratio >= 3, [accent, card, ratio]);
+    const accentCase = accentBar.getElement("find-case-sensitive");
+    accentCase.click();
+    const toggle = rgb(main.getComputedStyle(accentCase).backgroundColor);
+    check("a toggle that's on uses the page's accent", toggle.every((value, i) => Math.abs(value - accent[i]) <= 1),
+      [main.getComputedStyle(accentCase).backgroundColor, accent]);
+    accentCase.click();
+    search(main, accentBar, "apple");
+    await wait(() => count(accentBar).getAttribute("value") === "1/1", "accent page search");
+    await snapshot(main, resultPath("find-bar-accent.png"));
+    accentBar.close(true);
+    main.gBrowser.removeTab(accentTab);
   });
 
   await scenario("tear off a tab", async () => {
