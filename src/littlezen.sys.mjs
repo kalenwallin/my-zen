@@ -7,6 +7,7 @@
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import "./littlezen-performance.sys.mjs";
 import { sortPinned } from "./littlezen-extensions.sys.mjs";
+import { floatFindBar } from "./littlezen-findbar.sys.mjs";
 import { getDeferredTabs, restoreSpace } from "./littlezen-spaces.sys.mjs";
 
 const lazy = {};
@@ -2142,6 +2143,11 @@ function onWindowReady(win) {
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
   if (win.gBrowser) {
+    try {
+      floatFindBar(win);
+    } catch (e) {
+      console.error("[LittleZen] Floating find bar not installed:", e);
+    }
     try {
       closeTabsOnBack(win);
     } catch (e) {

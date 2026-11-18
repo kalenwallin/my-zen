@@ -20,7 +20,7 @@ cp "$HERE/window-startup.sys.mjs" "$PROFILE/chrome/JS/"
 cp "$HERE/../user.js" "$PROFILE/user.js"
 if [[ ${LITTLE_ZEN_BENCHMARK_SCRIPT:-0} == 1 ]]; then
   cp "$HERE/../../src/littlezen.sys.mjs" "$HERE/../../src/littlezen-extensions.sys.mjs" \
-    "$HERE/../../src/littlezen-performance.sys.mjs" \
+    "$HERE/../../src/littlezen-findbar.sys.mjs" "$HERE/../../src/littlezen-performance.sys.mjs" \
     "$HERE/../../src/littlezen-spaces.sys.mjs" "$PROFILE/chrome/JS/"
 fi
 if [[ ${LITTLE_ZEN_BENCHMARK_OPTIMIZE:-0} == 1 ]]; then

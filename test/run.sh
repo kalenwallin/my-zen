@@ -38,7 +38,7 @@ trap 'rm -rf "$PROFILE"' EXIT
 mkdir -p "$PROFILE/chrome/JS" "$RESULTS"
 cp -R "$UTILS" "$PROFILE/chrome/utils"
 cp "$HERE/../src/littlezen.sys.mjs" "$HERE/../src/littlezen-extensions.sys.mjs" \
-  "$HERE/../src/littlezen-performance.sys.mjs" \
+  "$HERE/../src/littlezen-findbar.sys.mjs" "$HERE/../src/littlezen-performance.sys.mjs" \
   "$HERE/../src/littlezen-spaces.sys.mjs" "$HERE/../src/littlezen-tint-child.mjs" \
   "$HERE/littlezen-test.sys.mjs" "$PROFILE/chrome/JS/"
 cp "$HERE/user.js" "$PROFILE/user.js"

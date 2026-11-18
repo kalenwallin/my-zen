@@ -992,6 +992,113 @@ async function phaseOne(mods) {
     main.focus();
   });
 
+  // ⌘F floats over the page's top right corner instead of taking a row below it.
+  await scenario("floating find bar", async () => {
+    const page = `data:text/html,${encodeURIComponent(
+      `<!doctype html><title>find</title><body style="margin:0;background:#fff;font:16px sans-serif">` +
+      `<p>apple banana apple cherry apple</p><div style="height:3000px"></div>`)}`;
+    const loaded = (win, label) => wait(() =>
+      win.gBrowser.selectedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === page, label);
+    const stackOf = findBar => findBar.browser.closest(".browserStack");
+    // Where the bar sits within its page, and the page's own height.
+    const measure = findBar => {
+      const pageBox = stackOf(findBar).getBoundingClientRect();
+      const bar = findBar.getBoundingClientRect();
+      return {
+        top: Math.round(bar.top - pageBox.top),
+        end: Math.round(pageBox.right - bar.right),
+        width: Math.round(bar.width),
+        pageHeight: Math.round(pageBox.height),
+      };
+    };
+    const inCorner = box => Math.abs(box.top - 10) <= 1 && Math.abs(box.end - 10) <= 1;
+    const count = findBar => findBar.querySelector(".little-zen-find-count");
+    const shown = (win, node) => win.getComputedStyle(node).display !== "none";
+    const settled = (win, findBar, open) => {
+      const style = win.getComputedStyle(findBar);
+      return open
+        ? !findBar.hidden && style.opacity === "1" && style.visibility === "visible"
+        : findBar.hidden && style.opacity === "0" && style.visibility === "hidden";
+    };
+    const search = (win, findBar, text) => {
+      findBar._findField.value = text;
+      findBar._findField.dispatchEvent(new win.Event("input"));
+    };
+    const openFind = async (win, label) => {
+      runCommand(win, "cmd_find");
+      await wait(() => settled(win, win.gBrowser.getCachedFindBar(), true), label);
+      return win.gBrowser.getCachedFindBar();
+    };
+
+    const tab = main.gBrowser.addTrustedTab(page);
+    main.gBrowser.selectedTab = tab;
+    await loaded(main, "find page loaded");
+    const pageHeight = Math.round(tab.linkedBrowser.closest(".browserStack").getBoundingClientRect().height);
+    const findBar = await openFind(main, "find bar opened");
+    const box = measure(findBar);
+    check("the find bar floats over the page", main.getComputedStyle(findBar).position === "absolute",
+      main.getComputedStyle(findBar).position);
+    check("the find bar sits in the page's top right corner", inCorner(box), box);
+    check("opening the find bar leaves the page's size alone", box.pageHeight === pageHeight, [box.pageHeight, pageHeight]);
+
+    search(main, findBar, "apple");
+    await wait(() => count(findBar).getAttribute("value") === "1/3", "find bar counted the matches");
+    check("the count reads 1/3 in place of Firefox's label",
+      count(findBar).getAttribute("value") === "1/3" && shown(main, count(findBar)) && !shown(main, findBar._foundMatches),
+      count(findBar).getAttribute("value"));
+    findBar.onFindAgainCommand(false);
+    await wait(() => count(findBar).getAttribute("value") === "2/3", "find next moved the count");
+    check("find next moves to the second match", count(findBar).getAttribute("value") === "2/3",
+      count(findBar).getAttribute("value"));
+    await snapshot(main, resultPath("find-bar-main.png"));
+
+    const matchCase = findBar.getElement("find-case-sensitive");
+    matchCase.click();
+    check("the Match Case toggle still works", matchCase.hasAttribute("checked") && findBar._typeAheadCaseSensitive === 1,
+      [matchCase.hasAttribute("checked"), findBar._typeAheadCaseSensitive]);
+    matchCase.click();
+    check("the Match Case toggle turns back off", !matchCase.hasAttribute("checked") && findBar._typeAheadCaseSensitive === 0);
+
+    search(main, findBar, "zebra");
+    await wait(() => findBar._findField.getAttribute("status") === "notfound", "find bar reported no match");
+    check("a missing phrase shows in place of the count",
+      !shown(main, count(findBar)) && shown(main, findBar._findStatusDesc),
+      [shown(main, count(findBar)), shown(main, findBar._findStatusDesc)]);
+    await snapshot(main, resultPath("find-bar-not-found.png"));
+
+    findBar.close();
+    await wait(() => settled(main, findBar, false), "find bar faded out");
+    check("a closed find bar is hidden and lets clicks through",
+      settled(main, findBar, false) && main.getComputedStyle(findBar).pointerEvents === "none");
+
+    Services.prefs.setBoolPref("littlezen.find-bar.floating", false);
+    try {
+      findBar.open();
+      await wait(() => measure(findBar).pageHeight < pageHeight, "Firefox's find bar took its row");
+      check("turning the pref off brings back Firefox's find bar below the page",
+        main.getComputedStyle(findBar).position !== "absolute" && measure(findBar).pageHeight < pageHeight &&
+        !shown(main, count(findBar)), measure(findBar));
+      findBar.close(true);
+    } finally {
+      Services.prefs.clearUserPref("littlezen.find-bar.floating");
+    }
+    check("turning the pref back on floats it again", main.getComputedStyle(findBar).position === "absolute");
+    main.gBrowser.removeTab(tab);
+
+    const little = await openLittle(url("find"));
+    loadInLittle(little, page);
+    await loaded(little, "find page loaded in the little window");
+    const littleBar = await openFind(little, "little window find bar opened");
+    check("a little window's find bar sits in its page's top right corner", inCorner(measure(littleBar)), measure(littleBar));
+    search(little, littleBar, "apple");
+    await wait(() => count(littleBar).getAttribute("value") === "1/3", "little window find bar counted the matches");
+    check("a little window's find bar counts matches", count(littleBar).getAttribute("value") === "1/3");
+    await snapshot(little, resultPath("find-bar-little.png"));
+    little.close();
+    await wait(() => little.closed, "find bar little window closed");
+    main.focus();
+  });
+
   await scenario("tear off a tab", async () => {
     const loaded = (tab, link) => wait(() => tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded`);
     // Firefox detaches a tab dropped outside the window from its dragend
