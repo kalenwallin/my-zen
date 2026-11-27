@@ -47,6 +47,7 @@ const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
 const SPACE_COLOR_PREF = "littlezen.space-theme.page-color";
 const SHORT_TAB_MENU_PREF = "littlezen.tabs.short-context-menu";
 const DUPLICATE_KEY_PREF = "littlezen.tabs.duplicate-shortcut";
+const BOOKMARKS_SIDEBAR_KEY_PREF = "littlezen.bookmarks.unbind-sidebar-shortcut";
 const PAGE_BORDER_PREF = "littlezen.page-border";
 // Tab context menu items that are left out: for any selection, for a single
 // tab, and for several selected tabs.
@@ -329,6 +330,11 @@ function onWindowOpened(win) {
       } catch (e) {
         console.error("[LittleZen] ⌘⇧K not bound to Duplicate Tab:", e);
       }
+      try {
+        unbindBookmarksSidebarKey(win);
+      } catch (e) {
+        console.error("[LittleZen] ⌘B still opens the bookmarks sidebar:", e);
+      }
     },
     { once: true }
   );
@@ -369,8 +375,37 @@ function bindDuplicateTabKey(win) {
     duplicate.setAttribute("modifiers", "accel,shift");
   }
   duplicate.setAttribute("reserved", "true");
-  // Gecko reads a keyset's keys only when the keyset is inserted.
-  const keyset = duplicate.parentElement;
+  reinsertKeyset(duplicate.parentElement);
+}
+
+// ⌘B opens and closes Firefox's bookmarks sidebar. Leave it without a key, so
+// ⌘B does nothing unless the page uses it. Fluent fills in the letter from
+// data-l10n-id, so that goes too. Like bindDuplicateTabKey, this runs before
+// about:keyboard applies its bindings, so a key set there still wins and Reset
+// returns to none. A key about:keyboard has already customized in this session
+// is its to keep.
+function unbindBookmarksSidebarKey(win) {
+  if (
+    win.location.href !== AppConstants.BROWSER_CHROME_URL ||
+    !Services.prefs.getBoolPref(BOOKMARKS_SIDEBAR_KEY_PREF, true)
+  ) {
+    return;
+  }
+  const key = win.document.getElementById("viewBookmarksSidebarKb");
+  if (key?.localName !== "key") {
+    throw new Error("Firefox's bookmarks sidebar key is gone");
+  }
+  if (lazy.CustomKeys.getDefaultKey(key.id)) {
+    return;
+  }
+  for (const attr of ["data-l10n-id", "key", "keycode", "modifiers"]) {
+    key.removeAttribute(attr);
+  }
+  reinsertKeyset(key.parentElement);
+}
+
+// Gecko reads a keyset's keys only when the keyset is inserted.
+function reinsertKeyset(keyset) {
   const { parentNode, nextSibling } = keyset;
   keyset.remove();
   parentNode.insertBefore(keyset, nextSibling);

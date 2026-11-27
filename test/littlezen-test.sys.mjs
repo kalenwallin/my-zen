@@ -248,6 +248,20 @@ function pressCommandShiftK(win) {
   tip.keyup(meta);
 }
 
+// A trusted ⌘B, the same way.
+function pressCommandB(win) {
+  const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
+  if (!tip.beginInputTransactionForTests(win)) {
+    throw new Error("No input transaction for ⌘B");
+  }
+  const meta = new win.KeyboardEvent("", { key: "Meta", code: "MetaLeft", keyCode: win.KeyboardEvent.DOM_VK_META });
+  const b = new win.KeyboardEvent("", { key: "b", code: "KeyB", keyCode: win.KeyboardEvent.DOM_VK_B });
+  tip.keydown(meta);
+  tip.keydown(b);
+  tip.keyup(b);
+  tip.keyup(meta);
+}
+
 // A <key>'s binding as "modifiers+key", or "+" when it has none.
 function keyBinding(win, id) {
   const key = win.document.getElementById(id);
@@ -1464,6 +1478,48 @@ async function phaseOne(mods) {
     await wait(() => rebound.closed, "rebound window closed");
     for (const t of [tab, copy, other]) if (t.isConnected) main.gBrowser.removeTab(t);
     main.focus();
+  });
+
+  await scenario("bookmarks sidebar shortcut", async () => {
+    const { CustomKeys } = mods;
+    const id = "viewBookmarksSidebarKb";
+    const bookmarksOpen = w => w.SidebarController.isOpen && w.SidebarController.currentID === "viewBookmarksSidebar";
+    check("⌘B has no key", keyBinding(main, id) === "+" && !main.document.getElementById(id).hasAttribute("data-l10n-id"),
+      keyBinding(main, id));
+    main.focus();
+    pressCommandB(main);
+    await sleep(1000);
+    check("⌘B leaves the bookmarks sidebar closed", !bookmarksOpen(main), main.SidebarController.currentID);
+
+    const win = await openLittle(url("bookmarks-little"));
+    check("⌘B has no key in a little window", keyBinding(win, id) === "+", keyBinding(win, id));
+    win.close();
+    await wait(() => win.closed, "little window closed");
+    main.focus();
+
+    Services.prefs.setBoolPref("littlezen.bookmarks.unbind-sidebar-shortcut", false);
+    try {
+      const plain = main.OpenBrowserWindow();
+      await wait(() => plain.gBrowserInit?.delayedStartupFinished && keyBinding(plain, id).toLowerCase() === "accel+b", "window with ⌘B ready");
+      check("with the pref off, new windows keep ⌘B", keyBinding(plain, id).toLowerCase() === "accel+b", keyBinding(plain, id));
+      plain.focus();
+      await wait(() => Services.focus.activeWindow === plain, "window with ⌘B focused");
+      pressCommandB(plain);
+      await wait(() => bookmarksOpen(plain), "⌘B opens the bookmarks sidebar with the pref off");
+      check("with the pref off, ⌘B still opens the bookmarks sidebar", bookmarksOpen(plain), plain.SidebarController.currentID);
+      plain.close();
+      await wait(() => plain.closed, "window with ⌘B closed");
+    } finally {
+      Services.prefs.clearUserPref("littlezen.bookmarks.unbind-sidebar-shortcut");
+    }
+    main.focus();
+
+    CustomKeys.changeKey(id, { modifiers: "accel,alt", key: "B" });
+    check("about:keyboard can give the bookmarks sidebar a key", keyBinding(main, id) === "accel,alt+B", keyBinding(main, id));
+    check("about:keyboard shows no default key for the bookmarks sidebar",
+      JSON.stringify(CustomKeys.getDefaultKey(id)) === "{}", CustomKeys.getDefaultKey(id));
+    CustomKeys.resetKey(id);
+    check("Reset in about:keyboard leaves the bookmarks sidebar without a key", keyBinding(main, id) === "+", keyBinding(main, id));
   });
 
   await scenario("routed space", async () => {
