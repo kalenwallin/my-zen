@@ -142,8 +142,12 @@ export const littleWindows = new Map();
 const requestedPopups = new WeakSet();
 
 const paletteQueries = new WeakMap();
-// The color along the top edge of each little-window page, as [r, g, b].
+// The color along the top edge of each page that follows it, as [r, g, b], or
+// null for a page that can't report one.
 const pageColors = new WeakMap();
+// How long a selected tab can be without a page before its window stops
+// keeping the last page's color.
+const NO_PAGE_MS = 1000;
 // Main windows whose space theme follows the page they show, each with the
 // function that starts following the selected page.
 const spaceColorWindows = new WeakMap();
@@ -905,7 +909,7 @@ function watchPageColor(
     }
   } catch {
     // The page can't report a color, so give the toolbar Zen's.
-    pageColors.delete(browser);
+    pageColors.set(browser, null);
   }
 }
 
@@ -918,10 +922,49 @@ function luminance(rgb) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+// Goes back to Zen's colors if the selected tab still has no page to report one
+// after a moment, such as about:blank or a stopped load. The moment covers a
+// load that's starting, and window sync moving the page over from another
+// window.
+function expectPage(win) {
+  const browser = win.gBrowser.selectedBrowser;
+  win.setTimeout(() => {
+    if (
+      browser === win.gBrowser.selectedBrowser &&
+      !pageColors.has(browser) &&
+      browser.browsingContext?.currentWindowGlobal?.isInitialDocument &&
+      !browser.webProgress?.isLoadingDocument
+    ) {
+      win.document.documentElement.removeAttribute("little-zen-page-color");
+    }
+  }, NO_PAGE_MS);
+}
+
+// A load in the selected tab can end without bringing a page.
+function noteLoadEnd(win, browser, progress, flags) {
+  if (
+    browser === win.gBrowser.selectedBrowser &&
+    progress.isTopLevel &&
+    flags & Ci.nsIWebProgressListener.STATE_STOP &&
+    flags & Ci.nsIWebProgressListener.STATE_IS_NETWORK &&
+    !pageColors.has(browser)
+  ) {
+    expectPage(win);
+  }
+}
+
 function showPageColor(win) {
   const root = win.document.documentElement;
+  const { selectedBrowser, selectedTab } = win.gBrowser;
   const color =
-    followsPageColor(win) && pageColors.get(win.gBrowser.selectedBrowser);
+    followsPageColor(win) && !selectedTab.hasAttribute("zen-empty-tab")
+      ? pageColors.get(selectedBrowser)
+      : null;
+  // The page in this tab hasn't reported a color yet, so keep the last one.
+  if (color === undefined) {
+    expectPage(win);
+    return;
+  }
   if (!color) {
     root.removeAttribute("little-zen-page-color");
     return;
@@ -969,6 +1012,8 @@ function matchPageColor(win) {
         showPageColor(win);
       }
     },
+    onStateChange: (browser, progress, request, flags) =>
+      noteLoadEnd(win, browser, progress, flags),
   });
   gBrowser.tabContainer.addEventListener("TabSelect", () => showPageColor(win));
   for (const browser of gBrowser.browsers) {
@@ -1057,6 +1102,8 @@ function matchSpaceToPage(win) {
         follow();
       }
     },
+    onStateChange: (browser, progress, request, flags) =>
+      noteLoadEnd(win, browser, progress, flags),
   });
   gBrowser.tabContainer.addEventListener("TabSelect", follow);
   follow();

@@ -794,13 +794,87 @@ async function phaseOne(mods) {
     await scrollTo(400, pink, "toolbar followed an inner scroller");
     check("scrolling inside an element follows the page", toolbarColor() === pink, toolbarColor());
 
+    // Every color the toolbar takes while a page loads, starting with the one
+    // it had.
+    const during = async (act, color, label) => {
+      const colors = [toolbarColor()];
+      const observer = new win.MutationObserver(() => {
+        if (toolbarColor() !== colors.at(-1)) {
+          colors.push(toolbarColor());
+        }
+      });
+      observer.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+      try {
+        await act();
+        await wait(() => toolbarColor() === color, label);
+      } finally {
+        observer.disconnect();
+      }
+      return colors;
+    };
+    const kept = (colors, before, after) => colors.join(" ") === `${before} ${after}`;
+    const header = color => `<header style="height:80px;background:${color}">Page</header>`;
+    const blankFirst = color => page(`<div id="app"></div>`, `setTimeout(() => app.innerHTML = '${header(color)}', 700)`);
+    const pinkTop = toolbarColor();
+    let colors = await during(() => loadInLittle(win, blankFirst(red)), red, "toolbar took the late page's color");
+    check("the toolbar keeps its color while a page is blank", kept(colors, pinkTop, red), colors);
+
+    // This server starts a page, then holds back its body, so the page has no
+    // layout until the rest arrives.
+    const server = Cc["@mozilla.org/network/server-socket;1"].createInstance(Ci.nsIServerSocket);
+    server.init(-1, true, -1);
+    const [start, rest] = ["<!doctype html><title>Slow</title>", `<body style="margin:0">${header(green)}`];
+    const connections = [];
+    server.asyncListen({
+      onSocketAccepted(_socket, transport) {
+        const input = transport.openInputStream(0, 0, 0).QueryInterface(Ci.nsIAsyncInputStream);
+        // Keeps the streams from being collected, which would hang up.
+        connections.push({ transport, input });
+        const output = transport.openOutputStream(Ci.nsITransport.OPEN_BLOCKING, 0, 0);
+        const send = text => output.write(text, text.length);
+        input.asyncWait({
+          onInputStreamReady() {
+            try {
+              // Throws for a connection Firefox opened early and dropped.
+              const size = input.available();
+              const reader = Cc["@mozilla.org/scriptableinputstream;1"].createInstance(Ci.nsIScriptableInputStream);
+              reader.init(input);
+              reader.read(size);
+              send("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                `Content-Length: ${start.length + rest.length}\r\n\r\n${start}`);
+            } catch {
+              return;
+            }
+            mods.setTimeout(() => send(rest), 700);
+          },
+        }, 0, 0, Services.tm.mainThread);
+      },
+      onStopListening() {},
+    });
+    try {
+      colors = await during(() => loadInLittle(win, `http://127.0.0.1:${server.port}/`), green, "toolbar took the slow page's color");
+      check("the toolbar keeps its color while a page has no layout", kept(colors, red, green), colors);
+    } finally {
+      server.close();
+      connections.forEach(({ transport }) => transport.close(Cr.NS_OK));
+    }
+    colors = await during(() => loadInLittle(win, page(`<p style="padding-top:40px">White</p>`)), white, "toolbar took a white page's color");
+    check("the toolbar still follows a white page", kept(colors, green, white), colors);
+    await show(page(header(green)), green, "toolbar back on a color");
+    colors = await during(() => loadInLittle(win, page("")), white, "toolbar took an empty page's color");
+    check("a page that stays empty counts as white", kept(colors, green, white), colors);
+    await show(page(header(pink)), pink, "toolbar back on pink");
+
     const first = win.gBrowser.selectedTab;
     const blue = "rgb(9, 9, 99)";
-    const second = win.gBrowser.addTab(page(`<div style="height:100px;background:${blue}"></div>`), {
-      triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
-    });
-    win.gBrowser.selectedTab = second;
-    await wait(() => toolbarColor() === blue, "toolbar took the second page's color");
+    let second;
+    colors = await during(() => {
+      second = win.gBrowser.addTab(page(`<div style="height:100px;background:${blue}"></div>`), {
+        triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+      });
+      win.gBrowser.selectedTab = second;
+    }, blue, "toolbar took the second page's color");
+    check("the toolbar keeps its color until a new tab's page has one", kept(colors, pink, blue), colors);
     win.gBrowser.selectedTab = first;
     check("each page in the window keeps its own color", toolbarColor() === pink, toolbarColor());
     win.gBrowser.removeTab(second);
@@ -842,7 +916,7 @@ async function phaseOne(mods) {
     const label = tab => tab.querySelector(".tab-label");
     const page = (color, script = "") => `data:text/html,${encodeURIComponent(
       `<!doctype html><body style="margin:0"><header id="h" style="height:80px;background:${color}"></header>` +
-      `<div style="height:3000px;background:#fff"></div><script>${script}</script>`)}`;
+      `<div style="height:3000px;background:#fff">Page</div><script>${script}</script>`)}`;
     const dark = "rgb(21, 28, 35)";
     const white = "rgb(255, 255, 255)";
     const red = "rgb(200, 30, 30)";
@@ -892,6 +966,31 @@ async function phaseOne(mods) {
     main.gBrowser.selectedTab = lightTab;
     await wait(() => frameColor() === red, "space theme caught up with the page");
     check("a selected page reports how it changed in the background", frameColor() === red, frameColor());
+
+    // A new tab keeps the last page's color until its own page has one, and an
+    // empty one goes back to the space's theme.
+    const seenFrame = [frameColor()];
+    const frameWatcher = new main.MutationObserver(() => {
+      if (frameColor() !== seenFrame.at(-1)) {
+        seenFrame.push(frameColor());
+      }
+    });
+    frameWatcher.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+    const lateTab = main.gBrowser.addTrustedTab(`data:text/html,${encodeURIComponent(
+      `<!doctype html><body style="margin:0"><script>setTimeout(() => document.body.innerHTML = ` +
+      `'<header style="height:80px;background:${dark}">Page</header>', 700)</script>`)}`);
+    main.gBrowser.selectedTab = lateTab;
+    await wait(() => frameColor() === dark, "space theme took the late page's color");
+    frameWatcher.disconnect();
+    check("the space theme keeps its color while a new tab loads", seenFrame.join(" ") === `${red} ${dark}`, seenFrame);
+    const emptyTab = main.gBrowser.addTrustedTab("about:blank");
+    main.gBrowser.selectedTab = emptyTab;
+    await wait(() => frameColor() === null, "space theme back on an empty tab");
+    check("a tab with no page goes back to the space's theme", frameColor() === null, frameColor());
+    main.gBrowser.selectedTab = lightTab;
+    await wait(() => frameColor() === red, "space theme back on the page");
+    main.gBrowser.removeTab(lateTab);
+    main.gBrowser.removeTab(emptyTab);
 
     runCommand(main, "cmd_newNavigatorTab");
     await wait(() => main.gURLBar.view.isOpen, "main palette opened over a page color");

@@ -12,7 +12,19 @@ const INTERVAL_MS = 100;
 // How long scrolling has to stay still before the toolbar follows the page.
 // Bands of color passing the top edge would otherwise flash in the toolbar.
 const SCROLL_SETTLE_MS = 200;
+// How long a loaded page can stay blank before its blank color counts. Some
+// pages draw nothing until a script has fetched what to show.
+const BLANK_SETTLE_MS = 2000;
 const MAX_WIDTH = 4096;
+
+// What a page with no background shows until it draws something: Firefox's
+// light or dark page color, or, before its first layout, the white that
+// sampling draws over.
+const BLANK_COLORS = new Set(["255,255,255"]);
+for (const pref of ["browser.display.background_color", "browser.display.background_color.dark"]) {
+  const color = InspectorUtils.colorToRGBA(Services.prefs.getStringPref(pref, ""));
+  if (color) BLANK_COLORS.add([color.r, color.g, color.b].join());
+}
 
 // The color covering at least half of the row, or the row's average when no
 // color does, such as for a photo or a gradient. Nearly equal colors count as
@@ -45,6 +57,8 @@ export class LittleZenTintChild extends JSWindowActorChild {
   #timer = null;
   #pending = false;
   #scrolling = null;
+  #blank = null;
+  #shown = false;
   #canvas = null;
   #sent = null;
 
@@ -67,6 +81,8 @@ export class LittleZenTintChild extends JSWindowActorChild {
       this.#unwatch();
     } else if (event.type === "scroll") {
       this.#waitForScrolling();
+    } else if (event.type === "load") {
+      this.#sample();
     } else if (!this.#scrolling) {
       this.#throttle();
     }
@@ -114,6 +130,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
     // Capturing also sees scrolling inside an element, which doesn't bubble.
     win.addEventListener("scroll", this, { capture: true, passive: true });
     win.addEventListener("pagehide", this);
+    win.addEventListener("load", this);
   }
 
   #unwatch() {
@@ -125,6 +142,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
     const win = this.contentWindow;
     win?.removeEventListener("scroll", this, { capture: true });
     win?.removeEventListener("pagehide", this);
+    win?.removeEventListener("load", this);
     if (this.#timer) {
       win?.clearTimeout(this.#timer);
       this.#timer = null;
@@ -133,7 +151,34 @@ export class LittleZenTintChild extends JSWindowActorChild {
       win?.clearTimeout(this.#scrolling);
       this.#scrolling = null;
     }
+    if (this.#blank) {
+      win?.clearTimeout(this.#blank);
+      this.#blank = null;
+    }
     this.#pending = false;
+  }
+
+  // Whether the page has yet to draw anything, so the window should keep the
+  // last page's color. A page's own background color counts right away. A
+  // blank color counts once the page has text or an image on it, or has stayed
+  // blank for a while after loading.
+  #isBlank(color) {
+    if (this.#shown || !BLANK_COLORS.has(color.join())) {
+      return false;
+    }
+    const win = this.contentWindow;
+    if (win.performance?.getEntriesByName("first-contentful-paint").length) {
+      return false;
+    }
+    if (this.document.readyState === "complete") {
+      this.#blank ??= win.setTimeout(() => {
+        this.#blank = null;
+        // A page that's on its way to another, such as a redirect, stays blank.
+        this.#shown = this.docShell?.busyFlags === Ci.nsIDocShell.BUSY_FLAGS_NONE;
+        this.#sample();
+      }, BLANK_SETTLE_MS);
+    }
+    return true;
   }
 
   #sample() {
@@ -156,6 +201,10 @@ export class LittleZenTintChild extends JSWindowActorChild {
     const context = this.#canvas.getContext("2d", { willReadFrequently: true });
     context.drawWindow(win, 0, 0, width, 1, "white", DRAW_VIEW | DO_NOT_FLUSH);
     const color = edgeColor(context.getImageData(0, 0, width, 1).data);
+    if (this.#isBlank(color)) {
+      return;
+    }
+    this.#shown = true;
     if (color.join() !== this.#sent) {
       this.#sent = color.join();
       this.sendAsyncMessage("LittleZenTint:Color", color);
