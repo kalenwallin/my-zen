@@ -1528,10 +1528,39 @@ async function phaseOne(mods) {
       check("a collapsed sidebar leaves Rename Folder out of the folder menu",
         !collapsed.includes("context_zenFolderRename") && collapsed.includes("context_zenFolderDelete") && tidy(collapsed),
         collapsed);
+      tabFolder.labelElement.dispatchEvent(new main.MouseEvent("dblclick", { bubbles: true, button: 0 }));
+      check("a collapsed sidebar doesn't rename a folder on a double click",
+        !main.document.getElementById("tab-label-input"));
     } finally {
       Services.prefs.clearUserPref("zen.view.sidebar-expanded");
     }
     await wait(() => main.document.documentElement.hasAttribute("zen-sidebar-expanded"), "sidebar expanded");
+    // A real double click, so Zen's own clicks open and close the folder too.
+    for (const startCollapsed of [false, true]) {
+      tabFolder.collapsed = startCollapsed;
+      await new Promise(resolve => main.setTimeout(resolve, 500));
+      const toggles = [];
+      const onToggle = event => { if (event.target === tabFolder) toggles.push(event.type); };
+      for (const type of ["TabGroupCollapse", "TabGroupExpand"]) main.addEventListener(type, onToggle);
+      const box = tabFolder.labelElement.getBoundingClientRect();
+      const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+      for (const clickCount of [1, 2]) {
+        for (const type of ["mousedown", "mouseup"]) main.synthesizeMouseEvent(type, x, y, { button: 0, clickCount });
+      }
+      for (const type of ["TabGroupCollapse", "TabGroupExpand"]) main.removeEventListener(type, onToggle);
+      await wait(() => main.document.getElementById("tab-label-input")?.previousElementSibling === tabFolder.labelElement,
+        "folder name ready to edit after a double click");
+      const doubleField = main.document.getElementById("tab-label-input");
+      const state = startCollapsed ? "closed" : "open";
+      const name = `Double-clicked ${state} folder`;
+      doubleField.value = name;
+      doubleField.dispatchEvent(new main.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await wait(() => tabFolder.label === name, "folder renamed by a double click");
+      check(`double-clicking a folder's name renames it and leaves it ${state}`,
+        tabFolder.collapsed === startCollapsed && toggles.length === 2 && !main.document.getElementById("tab-label-input"),
+        { collapsed: tabFolder.collapsed, toggles, label: tabFolder.label });
+    }
+    tabFolder.collapsed = false;
     // Zen turns Firefox's tab groups off by default, which hides this item.
     Services.prefs.setBoolPref("browser.tabs.groups.enabled", true);
     try {

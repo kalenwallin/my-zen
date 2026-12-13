@@ -686,6 +686,19 @@ function nameFolderRemoval(win) {
   });
 }
 
+// Zen renames a folder in place only from its menu, because one click on the
+// name already opens or closes the folder. A double click on the name renames
+// it too. Its two clicks still open and close the folder, which leaves it as
+// it was. Zen's rename does nothing while the sidebar is collapsed.
+function renameFolderOnDoubleClick(win) {
+  const tabs = win.document.getElementById("tabbrowser-tabs");
+  if (!tabs) return;
+  tabs.addEventListener("dblclick", event => {
+    const folder = event.target.closest?.(".tab-group-label")?.group;
+    if (event.button === 0 && folder?.isZenFolder) folder.rename();
+  });
+}
+
 // The short menu leaves out Zen's Move to Folder submenu, so with several tabs
 // selected it offers one item that puts them in a new folder, as that
 // submenu's New Folder does. Firefox lays this menu out on first show and gives
@@ -2253,6 +2266,11 @@ function onWindowReady(win) {
       nameFolderRemoval(win);
     } catch (e) {
       console.error("[LittleZen] Folder removal item not renamed:", e);
+    }
+    try {
+      renameFolderOnDoubleClick(win);
+    } catch (e) {
+      console.error("[LittleZen] Folder double-click rename not added:", e);
     }
     try {
       outlinePage(win);
