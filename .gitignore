@@ -3,3 +3,6 @@ test/results/
 test/performance/results/
 test/spaces/results/
 test/update/results/
+
+# Zen Browser's logo, kept locally only as the project icon in T3 Code
+assets/icon.png
