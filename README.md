@@ -27,6 +27,14 @@ This uses your most recently launched profile and prints which one. Pass `--prof
 
 To turn it off without uninstalling, set `littlezen.enabled` to `false` in `about:config`. This takes effect immediately.
 
+**Update when Zen quits:** to skip running the script after each change, install with `--auto-update`:
+
+```sh
+./install.sh --auto-update
+```
+
+From then on, each time Zen quits, it copies the scripts in this clone's `src` folder into the profile, so the next launch runs them. It copies whatever the folder holds, committed or not, and leaves the profile alone if nothing changed. A crash or Force Quit skips the copy, so the scripts update at the next normal quit instead. On macOS, the first launch afterward may ask whether Zen can access files in the folder the clone is in, such as Documents. Allow it, or Zen can't read the scripts. If a change stops Little Zen from loading, fix it and quit Zen again: the updater is a separate script, so it still runs. To stop updating, reset `littlezen.auto-update.source` in `about:config`, which takes effect immediately, or uninstall. Running `./install.sh` without the flag leaves the setting as it is.
+
 ## Use
 
 - **Navigate:** ⌘T opens Zen's floating command palette. URLs and searches load in the little window, including modified picks such as ⌘Enter and Shift+Enter. ⌘T again dismisses the palette.
@@ -113,6 +121,8 @@ This runs your installed Zen in headless mode with a throwaway profile, loads a 
 
 `zsh test/spaces/run.sh` checks deferred space creation, Cmd+T, cross-window edits, nested folders, split layouts, containers, session history, closing the original window, restart/crash recovery, disabling the feature, and removing/reinstalling the helper. It uses six launches of a separate throwaway profile with local synthetic pages.
 
+`zsh test/update/run.sh` checks `--auto-update`: a quit copies edited and added scripts and removes ones the folder no longer has, the next launch runs them, a quit with no changes keeps the startup cache, resetting the setting stops updates, and uninstalling removes everything. It uses three launches of a throwaway profile and a copy of the clone.
+
 ## How it works
 
 Zen passes external links through `gZenSpaceRoutingManager.getWindowForExternalUri`, then calls `browserDOMWindow.openURI` on whatever that returns. The script overrides that method at runtime, opens its own popup window, and returns a stub so no tab gets created. Any error falls back to Zen's normal behaviour.
@@ -134,6 +144,7 @@ A few details matter:
 - **Tab tear-off:** Firefox detaches a tab dropped outside the window by calling `gBrowser.replaceTabsWithWindow` from its `dragend` handler. A capturing `dragend` listener notes the drop, and the wrapped method opens a little window with the tab as its argument instead. The window adopts the tab the same way Firefox's own tear-off windows do. Calls outside a drop, such as Move to New Window, are left alone.
 - **Extension window type:** Firefox tells extensions a window without toolbars is a `popup`, and extensions that query `{ active: true, lastFocusedWindow: true, windowType: "normal" }` then fall back to the main window's tab. Little Zen overrides the `type` getter of the extension API's `Window` class for little windows only, once the first extension has started. Windows that a site or an extension asked for as popups still report `popup`. Firefox's own window choices, such as where `tabs.create` puts a new tab, still treat a little window as a popup.
 - **Close history:** Zen's window sync copies a tab one window opens into the others. A new copy looks freshly used, and adding it clears the owner of the tab each other window shows. A wrapper around `ZenWindowSync.on_TabOpen` notes the copies and restores those owners. Each window's `_findTabToBlurTo` ranks copies it hasn't selected below the tabs it has used, only while Zen picks the next tab, so tab data and the session file keep Zen's own values.
+- **Updates:** `install.sh --auto-update` writes the clone's `src` path to `littlezen.auto-update.source` in `prefs.js`. `littlezen-update.sys.mjs` adds an `AsyncShutdown.appShutdownConfirmed` blocker, which runs once quitting is certain and before the profile closes. If that pref is set, it mirrors the folder's `littlezen*.mjs` files into the profile's script folder, writing only files that differ. If anything changed, it calls `Services.appinfo.invalidateCachesOnRestart()`, as fx-autoconfig's "Restart and clear startup cache" does. In a test on Zen 1.26b, an edited script ran on the next launch even without that, so it's only a precaution. The updater imports nothing from the other scripts, so a broken one can't stop it. It leaves the profile alone if the folder has no `littlezen.sys.mjs`, such as after the clone moves. It reads the folder once at startup too, so a macOS permission prompt comes while you're using Zen rather than while it quits.
 
 ## Known gaps
 
