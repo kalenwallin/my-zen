@@ -1403,8 +1403,12 @@ async function phaseOne(mods) {
     const several = await show([first, second]);
     await hide();
     check("several selected tabs get the short context menu",
-      items(several) === "context_toggleMuteSelectedTabs context_duplicateTabs context_moveTabOptions context_reopenInContainer context_closeTab" && tidy(several),
+      items(several) === "context_littleZenNewFolder context_toggleMuteSelectedTabs context_duplicateTabs context_moveTabOptions context_reopenInContainer context_closeTab" &&
+      several[1] === "---" && tidy(several),
       several);
+    await wait(() => !main.document.getElementById("context_littleZenNewFolder"), "new folder item removed");
+    check("the new folder item leaves the menu when it closes",
+      !main.document.getElementById("context_littleZenNewFolder"));
     const again = await show([first]);
     await hide();
     check("the single-tab menu is the same after the multi-tab one", again.join(" ") === single.join(" "), { single, again });
@@ -1425,6 +1429,8 @@ async function phaseOne(mods) {
         full.includes("context_openANewTab") && full.includes("context_reloadSelectedTabs") &&
         fullSingle.includes("context_reloadTab") && fullSingle.includes("context_pinTab") && fullSingle.includes("context_undoCloseTab"),
         { full, fullSingle });
+      check("the full menu has Zen's Move to Folder instead of the new folder item",
+        full.includes("context_zenMoveToFolder") && !full.includes("context_littleZenNewFolder"), full);
     } finally {
       Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
     }
@@ -1500,6 +1506,36 @@ async function phaseOne(mods) {
     }
     tabFolder.delete();
     for (const tab of [first, second]) if (tab.isConnected) main.gBrowser.removeTab(tab);
+
+    const third = main.gBrowser.addTrustedTab(url("multi-menu-third"));
+    const fourth = main.gBrowser.addTrustedTab(url("multi-menu-fourth"));
+    await Promise.all([loaded(third, url("multi-menu-third")), loaded(fourth, url("multi-menu-fourth"))]);
+    main.gZenPinnedTabManager.addToEssentials(third);
+    await wait(() => third.hasAttribute("zen-essential"), "tab added to Essentials");
+    const withEssential = await show([third, fourth]);
+    await hide();
+    check("a selection with an Essential gets no new folder item",
+      !withEssential.includes("context_littleZenNewFolder") && tidy(withEssential), withEssential);
+    main.gZenPinnedTabManager.removeEssentials(third);
+    await wait(() => !third.hasAttribute("zen-essential") && !third.pinned, "tab out of Essentials");
+
+    await show([fourth, third]);
+    const space = main.gZenWorkspaces.activeWorkspace;
+    menu.activateItem(main.document.getElementById("context_littleZenNewFolder"));
+    await wait(() => third.group?.isZenFolder && third.group === fourth.group, "selected tabs in a new folder");
+    const newFolder = third.group;
+    await wait(() => menu.state === "closed", "tab menu closed");
+    const rename = main.document.getElementById("tab-label-input");
+    check("the new folder item puts the selected tabs in a new folder in the space",
+      newFolder !== tabFolder && newFolder.tabs.includes(third) && newFolder.tabs.includes(fourth) &&
+      third.pinned && fourth.pinned && newFolder.getAttribute("zen-workspace-id") === space &&
+      newFolder.parentElement === main.gZenWorkspaces.pinnedTabsContainer,
+      { tabs: newFolder.tabs.length, space: newFolder.getAttribute("zen-workspace-id"), expected: space });
+    check("the new folder starts with its name ready to edit", rename?.closest("zen-folder") === newFolder,
+      rename?.parentElement?.localName ?? "no rename field");
+    rename?.dispatchEvent(new main.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await newFolder.delete();
+    for (const tab of [third, fourth]) if (tab.isConnected) main.gBrowser.removeTab(tab);
   });
 
   await scenario("duplicate tab shortcut", async () => {

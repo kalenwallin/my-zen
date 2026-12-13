@@ -682,6 +682,54 @@ function nameFolderRemoval(win) {
   });
 }
 
+// The short menu leaves out Zen's Move to Folder submenu, so with several tabs
+// selected it offers one item that puts them in a new folder, as that
+// submenu's New Folder does. Firefox lays this menu out on first show and gives
+// up if it finds an item it doesn't know, so the item is only in the menu while
+// it's open.
+function addNewFolderItem(win) {
+  const { document, gBrowser, gZenFolders } = win;
+  const menu = document.getElementById("tabContextMenu");
+  if (!menu || !gZenFolders || !document.getElementById("context_zenMoveToFolder")) return;
+  const item = document.createXULElement("menuitem");
+  item.id = "context_littleZenNewFolder";
+  item.setAttribute("label", "Add Tabs to New Folder");
+  let trigger = null;
+  let tabs = [];
+  item.addEventListener("command", () => {
+    // Like Zen, put the folder where the right-clicked tab is, or after its
+    // split view, or after its folder if that can't hold another level.
+    const inPlace = !trigger.group?.hasAttribute("split-view-group") &&
+      gZenFolders.canDropElement({ isZenFolder: true }, trigger);
+    gZenFolders.createFolder(tabs, {
+      insertBefore: inPlace ? trigger : null,
+      insertAfter: inPlace ? null : trigger.group,
+      renameFolder: true,
+    });
+  });
+  menu.addEventListener("popupshowing", event => {
+    if (event.target !== menu) return;
+    const node = menu.triggerNode;
+    trigger = node?.tab || node?.closest?.("tab") || gBrowser.selectedTab;
+    tabs = trigger?.multiselected ? gBrowser.selectedTabs : [];
+    const anchor = document.getElementById("context_zenMoveToFolder");
+    // Zen keeps Essentials and Live Folder tabs out of folders.
+    const fits = Services.prefs.getBoolPref(SHORT_TAB_MENU_PREF, true) &&
+      tabs.length > 1 && anchor?.parentNode === menu && !tabs.some(tab =>
+        tab.hasAttribute("zen-essential") || tab.hasAttribute("zen-live-folder-item-id"));
+    if (fits) anchor.before(item);
+    else item.remove();
+  });
+  menu.addEventListener("popuphidden", event => {
+    if (event.target !== menu) return;
+    // A picked item's command can come after popuphidden, as macOS's native
+    // menus send it, so the item stays until that's done.
+    win.setTimeout(() => {
+      if (menu.state === "closed") item.remove();
+    });
+  });
+}
+
 function shortenMenu(win, id, extrasFor) {
   const menu = win.document.getElementById(id);
   if (!menu) return;
@@ -2186,6 +2234,11 @@ function onWindowReady(win) {
       replaceMacWindowControls(win);
     } catch (e) {
       console.error("[LittleZen] Window controls not replaced:", e);
+    }
+    try {
+      addNewFolderItem(win);
+    } catch (e) {
+      console.error("[LittleZen] New folder item not added:", e);
     }
     try {
       shortenTabMenus(win);
