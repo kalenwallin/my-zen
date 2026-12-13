@@ -1,11 +1,13 @@
 // ==UserScript==
-// @name        Little Zen deferred spaces
+// @name        my-zen deferred spaces
 // @description Creates other spaces' tab rows when those spaces are needed
 // @version     0.1.0
 // ==/UserScript==
 
+// Saved in session files under the project's old name, Little Zen. Renaming
+// it would lose the tabs of spaces that hadn't been opened before an update.
 const KEY = "littleZenDeferredSpaces";
-const PREF = "littlezen.spaces.restore-on-demand";
+const PREF = "myzen.spaces.restore-on-demand";
 const STRUCTURAL_SYNC = [
   "on_TabMove", "on_TabClose", "on_TabHide", "on_TabShow",
   "on_TabGroupCreate", "on_TabGroupRemoved", "on_TabGroupUpdate", "on_TabGroupMoved",
@@ -176,7 +178,7 @@ export function restoreSpace(win, spaceID) {
         if (!win.closed && !tab.closing && !tab.linkedPanel && !source.closing && !source.documentGlobal._zenClosingWindow) {
           lazy.SessionStore.setTabState(tab, lazy.SessionStore.getTabState(source));
         }
-      }).catch(error => console.error("[LittleZen] Deferred tab state refresh failed:", error));
+      }).catch(error => console.error("[MyZen] Deferred tab state refresh failed:", error));
     }
   } catch (error) {
     // Keep the saved payload authoritative if native construction fails.
@@ -387,7 +389,7 @@ function install() {
   };
   Services.obs.addObserver(win => {
     Promise.resolve(win.gZenStartup?.promiseInitialized).then(() => attach(win))
-      .catch(error => console.error("[LittleZen] Deferred space setup failed:", error));
+      .catch(error => console.error("[MyZen] Deferred space setup failed:", error));
   }, "browser-delayed-startup-finished");
   installed = true;
 }
@@ -395,5 +397,5 @@ function install() {
 Services.obs.addObserver(function ready() {
   Services.obs.removeObserver(ready, "profile-after-change");
   try { install(); }
-  catch (error) { console.error("[LittleZen] Deferred spaces unavailable:", error); }
+  catch (error) { console.error("[MyZen] Deferred spaces unavailable:", error); }
 }, "profile-after-change");

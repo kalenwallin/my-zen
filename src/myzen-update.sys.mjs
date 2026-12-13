@@ -1,15 +1,15 @@
 // ==UserScript==
-// @name        Little Zen updater
-// @description Copies Little Zen's scripts from a folder each time Zen quits
+// @name        my-zen updater
+// @description Copies my-zen's scripts from a folder each time Zen quits
 // ==/UserScript==
 
-// When littlezen.auto-update.source names a folder, such as a clone's src,
-// Little Zen's scripts in it replace those in the profile each time Zen quits,
+// When myzen.auto-update.source names a folder, such as a clone's src,
+// my-zen's scripts in it replace those in the profile each time Zen quits,
 // so the next launch runs them. This script imports nothing from the others,
 // so if an update breaks them it still runs, and a fixed copy can replace them.
 
-const SOURCE_PREF = "littlezen.auto-update.source";
-const SCRIPT = /^littlezen[\w.-]*\.mjs$/;
+const SOURCE_PREF = "myzen.auto-update.source";
+const SCRIPT = /^myzen[\w.-]*\.mjs$/;
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -29,9 +29,9 @@ async function update() {
   const source = Services.prefs.getStringPref(SOURCE_PREF, "");
   if (!source) return;
   const wanted = await scripts(source);
-  // A folder that was moved or misnamed would otherwise remove Little Zen.
-  if (!wanted.includes("littlezen.sys.mjs")) {
-    throw new Error(`No littlezen.sys.mjs in ${source}`);
+  // A folder that was moved or misnamed would otherwise remove my-zen.
+  if (!wanted.includes("myzen.sys.mjs")) {
+    throw new Error(`No myzen.sys.mjs in ${source}`);
   }
   let changed = false;
   for (const name of wanted) {
@@ -50,16 +50,16 @@ async function update() {
   // install.sh and fx-autoconfig's "Restart and clear startup cache".
   if (changed) {
     Services.appinfo.invalidateCachesOnRestart();
-    console.info(`[LittleZen] Updated from ${source}`);
+    console.info(`[MyZen] Updated from ${source}`);
   }
 }
 
-lazy.AsyncShutdown.appShutdownConfirmed.addBlocker("Little Zen: copy the latest scripts", () =>
-  update().catch(e => console.error("[LittleZen] Not updated:", e)));
+lazy.AsyncShutdown.appShutdownConfirmed.addBlocker("my-zen: copy the latest scripts", () =>
+  update().catch(e => console.error("[MyZen] Not updated:", e)));
 
 // macOS asks before Zen reads some folders, such as Documents. Reading the
 // folder now asks while you're using Zen, rather than while it quits.
 const source = Services.prefs.getStringPref(SOURCE_PREF, "");
 if (source) {
-  IOUtils.getChildren(source).catch(e => console.error(`[LittleZen] Can't read ${source}:`, e));
+  IOUtils.getChildren(source).catch(e => console.error(`[MyZen] Can't read ${source}:`, e));
 }

@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name        Little Zen floating find bar
+// @name        my-zen floating find bar
 // @description Shows ⌘F as a floating card in the top right of the page
 // @version     0.1.0
 // ==/UserScript==
 
-const PREF = "littlezen.find-bar.floating";
+const PREF = "myzen.find-bar.floating";
 // The page is sampled this many pixels wide for its accent color.
 const ACCENT_SAMPLE_WIDTH = 160;
 // Grays and near grays aren't accents: the gap between a pixel's strongest and
@@ -24,7 +24,7 @@ const ACCENT_MIN_CONTRAST = 3;
 // notification bars and docked DevTools, and each page in a split view gets
 // its own.
 //
-// The card wears the sidebar and toolbar's colors. When Little Zen has given
+// The card wears the sidebar and toolbar's colors. When my-zen has given
 // them the page's color, it takes that too, with the same text color, and
 // follows it as it changes. Otherwise it shows Zen's own background for the
 // space, laid out as it is across the window, with the card at the window's
@@ -38,25 +38,25 @@ const ACCENT_MIN_CONTRAST = 3;
 // tooltips, keyboard focus and saved settings don't change. A narrow page
 // drops the toggles first. Quick find (/ and ') shows only the field.
 const CSS = `
-  :root[little-zen-find-bar] .browserContainer > findbar {
-    --little-zen-find-inset: 10px;
-    --little-zen-find-control: 26px;
-    --little-zen-find-radius: 7px;
-    --little-zen-find-accent: var(--zen-primary-color, AccentColor);
-    --little-zen-find-text: var(--toolbox-textcolor);
-    --little-zen-find-divider: color-mix(in srgb, var(--little-zen-find-text) 15%, transparent);
-    --little-zen-find-error: light-dark(rgb(196, 43, 28), rgb(255, 123, 114));
+  :root[my-zen-find-bar] .browserContainer > findbar {
+    --my-zen-find-inset: 10px;
+    --my-zen-find-control: 26px;
+    --my-zen-find-radius: 7px;
+    --my-zen-find-accent: var(--zen-primary-color, AccentColor);
+    --my-zen-find-text: var(--toolbox-textcolor);
+    --my-zen-find-divider: color-mix(in srgb, var(--my-zen-find-text) 15%, transparent);
+    --my-zen-find-error: light-dark(rgb(196, 43, 28), rgb(255, 123, 114));
 
     grid-area: browserstack;
     position: absolute;
-    top: var(--little-zen-find-inset);
-    inset-inline-end: var(--little-zen-find-inset);
+    top: var(--my-zen-find-inset);
+    inset-inline-end: var(--my-zen-find-inset);
     z-index: 3;
     /* The toggles drop out when the card can't fit them. */
     container-type: inline-size;
     box-sizing: border-box;
     width: 440px;
-    max-width: calc(100% - 2 * var(--little-zen-find-inset));
+    max-width: calc(100% - 2 * var(--my-zen-find-inset));
     min-width: 0;
     min-height: 0;
     margin: 0;
@@ -67,16 +67,16 @@ const CSS = `
     border: none;
     border-radius: 12px;
     overflow: clip;
-    color-scheme: var(--little-zen-find-zen-scheme, var(--toolbar-color-scheme));
+    color-scheme: var(--my-zen-find-zen-scheme, var(--toolbar-color-scheme));
     /* Zen's background can be see-through on macOS, so under it is the solid
        base Zen uses for themed toolbars: here the page would show through,
        not the desktop. */
     background-color: light-dark(#e2e2e2, #171717);
-    color: var(--little-zen-find-text);
+    color: var(--my-zen-find-text);
     box-shadow:
       0 10px 30px -8px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.6)),
       0 1px 3px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.3));
-    outline: 0.5px solid color-mix(in srgb, var(--little-zen-find-text) 20%, transparent);
+    outline: 0.5px solid color-mix(in srgb, var(--my-zen-find-text) 20%, transparent);
     outline-offset: 0;
     font-size: 13px;
 
@@ -103,25 +103,25 @@ const CSS = `
       width: 100vw;
       height: 100vh;
       pointer-events: none;
-      background: var(--little-zen-find-zen-background,
+      background: var(--my-zen-find-zen-background,
         linear-gradient(var(--zen-main-browser-background), var(--zen-main-browser-background)));
       transition: opacity 250ms ease-out;
     }
 
-    :root[little-zen-page-color] & {
-      --little-zen-find-text: var(--little-zen-page-text);
-      color-scheme: var(--little-zen-page-scheme);
-      background-color: var(--little-zen-page-color);
+    :root[my-zen-page-color] & {
+      --my-zen-find-text: var(--my-zen-page-text);
+      color-scheme: var(--my-zen-page-scheme);
+      background-color: var(--my-zen-page-color);
       &::before {
         opacity: 0;
       }
     }
 
     &:has(.findbar-textbox:focus) {
-      outline: 1px solid color-mix(in srgb, var(--little-zen-find-accent) 75%, transparent);
+      outline: 1px solid color-mix(in srgb, var(--my-zen-find-accent) 75%, transparent);
     }
     &:has(.findbar-textbox[status="notfound"]) {
-      outline: 1px solid color-mix(in srgb, var(--little-zen-find-error) 60%, transparent);
+      outline: 1px solid color-mix(in srgb, var(--my-zen-find-error) 60%, transparent);
     }
 
     &[hidden] {
@@ -164,7 +164,7 @@ const CSS = `
         width: 1px;
         height: 16px;
         margin-inline: 3px;
-        background-color: var(--little-zen-find-divider);
+        background-color: var(--my-zen-find-divider);
       }
       &::before {
         order: 3;
@@ -189,12 +189,12 @@ const CSS = `
       flex: 1;
       width: auto;
       min-width: 60px;
-      min-height: var(--little-zen-find-control);
+      min-height: var(--my-zen-find-control);
       margin: 0;
       padding-block: 0;
       padding-inline: 26px 4px;
       border: none;
-      border-radius: var(--little-zen-find-radius);
+      border-radius: var(--my-zen-find-radius);
       outline: none;
       box-shadow: none;
       background-color: transparent;
@@ -217,13 +217,13 @@ const CSS = `
       }
       /* Firefox flashes the field the first time it opens. */
       &[flash="true"] {
-        background-color: color-mix(in srgb, var(--little-zen-find-accent) 25%, transparent);
+        background-color: color-mix(in srgb, var(--my-zen-find-accent) 25%, transparent);
       }
     }
 
     /* The count, as 3/12, and Firefox's quick find notes. */
     & .findbar-label,
-    & .little-zen-find-count {
+    & .my-zen-find-count {
       order: 1;
       margin: 0 4px;
       font-size: 11.5px;
@@ -231,13 +231,13 @@ const CSS = `
       white-space: nowrap;
       opacity: 0.6;
     }
-    & .little-zen-find-count {
+    & .my-zen-find-count {
       font-variant-numeric: tabular-nums;
     }
     & .found-matches {
       display: none;
     }
-    & .found-matches[hidden] + .little-zen-find-count {
+    & .found-matches[hidden] + .my-zen-find-count {
       display: none;
     }
     /* Shows "Phrase not found" in place of the count. Wrapping around the
@@ -250,7 +250,7 @@ const CSS = `
         display: none;
       }
       &[status="notfound"] {
-        color: var(--little-zen-find-error);
+        color: var(--my-zen-find-error);
         font-weight: 500;
         opacity: 1;
       }
@@ -260,14 +260,14 @@ const CSS = `
       appearance: none;
       box-sizing: border-box;
       flex: none;
-      width: var(--little-zen-find-control);
-      height: var(--little-zen-find-control);
+      width: var(--my-zen-find-control);
+      height: var(--my-zen-find-control);
       min-width: 0;
       min-height: 0;
       margin: 0;
       padding: 0;
       border: none;
-      border-radius: var(--little-zen-find-radius);
+      border-radius: var(--my-zen-find-radius);
       justify-content: center;
       align-items: center;
       background-color: transparent;
@@ -324,8 +324,8 @@ const CSS = `
       }
       &[checked] {
         opacity: 1;
-        background-color: color-mix(in srgb, var(--little-zen-find-accent) 22%, transparent);
-        color: color-mix(in srgb, var(--little-zen-find-accent) 65%, var(--little-zen-find-text));
+        background-color: color-mix(in srgb, var(--my-zen-find-accent) 22%, transparent);
+        color: color-mix(in srgb, var(--my-zen-find-accent) 65%, var(--my-zen-find-text));
       }
     }
     & .findbar-highlight > .checkbox-label-box::before {
@@ -357,7 +357,7 @@ const CSS = `
     }
   }
 
-  :root:not([little-zen-find-bar]) .little-zen-find-count {
+  :root:not([my-zen-find-bar]) .my-zen-find-count {
     display: none;
   }
 `;
@@ -373,7 +373,7 @@ function compactCount(findbar) {
     return;
   }
   const count = findbar.ownerDocument.createXULElement("label");
-  count.className = "little-zen-find-count";
+  count.className = "my-zen-find-count";
   label.after(count);
   const onMatchesCountResult = findbar.onMatchesCountResult;
   findbar.onMatchesCountResult = function (result) {
@@ -451,7 +451,7 @@ function followPageAccent(win, findbar) {
     const request = ++latest;
     let accent = null;
     try {
-      if (win.document.documentElement.hasAttribute("little-zen-find-bar")) {
+      if (win.document.documentElement.hasAttribute("my-zen-find-bar")) {
         accent = await sampleAccent(findbar.browser);
       }
     } catch (e) {
@@ -467,11 +467,11 @@ function followPageAccent(win, findbar) {
       .map(Number);
     if (accent && background?.length === 3) {
       accent = readableOn(background, accent);
-      findbar.style.setProperty("--little-zen-find-accent", `rgb(${accent.join(", ")})`);
-      findbar.setAttribute("little-zen-page-accent", "");
+      findbar.style.setProperty("--my-zen-find-accent", `rgb(${accent.join(", ")})`);
+      findbar.setAttribute("my-zen-page-accent", "");
     } else {
-      findbar.style.removeProperty("--little-zen-find-accent");
-      findbar.removeAttribute("little-zen-page-accent");
+      findbar.style.removeProperty("--my-zen-find-accent");
+      findbar.removeAttribute("my-zen-page-accent");
     }
   });
 }
@@ -517,15 +517,15 @@ function followZenBackground(win) {
     const style = win.getComputedStyle(source);
     const value = style.getPropertyValue("--zen-main-browser-background").trim();
     if (!value) {
-      root.style.removeProperty("--little-zen-find-zen-background");
-      root.style.removeProperty("--little-zen-find-zen-scheme");
+      root.style.removeProperty("--my-zen-find-zen-background");
+      root.style.removeProperty("--my-zen-find-zen-scheme");
       return;
     }
     root.style.setProperty(
-      "--little-zen-find-zen-background",
+      "--my-zen-find-zen-background",
       win.CSS.supports("color", value) ? `linear-gradient(${value}, ${value})` : value
     );
-    root.style.setProperty("--little-zen-find-zen-scheme", style.colorScheme);
+    root.style.setProperty("--my-zen-find-zen-scheme", style.colorScheme);
   };
   update();
   // Zen changes it there whenever the space or its theme changes.
@@ -544,7 +544,7 @@ export function floatFindBar(win) {
 
   const sync = () =>
     root.toggleAttribute(
-      "little-zen-find-bar",
+      "my-zen-find-bar",
       Services.prefs.getBoolPref(PREF, true)
     );
   sync();
@@ -557,7 +557,7 @@ export function floatFindBar(win) {
   try {
     followZenBackground(win);
   } catch (e) {
-    console.error("[LittleZen] Find bar won't follow Zen's background:", e);
+    console.error("[MyZen] Find bar won't follow Zen's background:", e);
   }
 
   const enhance = tab => {
@@ -569,12 +569,12 @@ export function floatFindBar(win) {
     try {
       compactCount(findbar);
     } catch (e) {
-      console.error("[LittleZen] Find bar count not shortened:", e);
+      console.error("[MyZen] Find bar count not shortened:", e);
     }
     try {
       followPageAccent(win, findbar);
     } catch (e) {
-      console.error("[LittleZen] Find bar won't take the page's accent:", e);
+      console.error("[MyZen] Find bar won't take the page's accent:", e);
     }
   };
   // Tabs can sit outside the tab strip in Zen, so listen on the window. A tab

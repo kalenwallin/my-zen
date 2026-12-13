@@ -1,4 +1,4 @@
-document.title = "Little Zen extension active";
+document.title = "my-zen extension active";
 
 if (new URL(location.href).searchParams.has("compact-scroll")) {
   document.documentElement.style.scrollBehavior = "auto";
@@ -16,7 +16,7 @@ if (new URL(location.href).searchParams.has("compact-scroll")) {
       if (key !== previous) {
         previous = key;
         trace.push({ time: Date.now(), ...current });
-        document.title = `Little Zen scroll probe ${JSON.stringify({ current, trace: trace.slice(-60) })}`;
+        document.title = `my-zen scroll probe ${JSON.stringify({ current, trace: trace.slice(-60) })}`;
       }
       requestAnimationFrame(sample);
     };

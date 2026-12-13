@@ -1,14 +1,14 @@
 // ==UserScript==
-// @name        Little Zen
+// @name        my-zen
 // @description Opens links from other apps in a small self-contained window
 // @version     0.11.3
 // ==/UserScript==
 
 import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
-import "./littlezen-performance.sys.mjs";
-import { sortPinned } from "./littlezen-extensions.sys.mjs";
-import { floatFindBar } from "./littlezen-findbar.sys.mjs";
-import { getDeferredTabs, restoreSpace } from "./littlezen-spaces.sys.mjs";
+import "./myzen-performance.sys.mjs";
+import { sortPinned } from "./myzen-extensions.sys.mjs";
+import { floatFindBar } from "./myzen-findbar.sys.mjs";
+import { getDeferredTabs, restoreSpace } from "./myzen-spaces.sys.mjs";
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
@@ -36,19 +36,21 @@ ChromeUtils.defineESModuleGetters(lazy, {
   ZenWindowSync: "resource:///modules/zen/ZenWindowSync.sys.mjs",
 });
 
-const ENABLED_PREF = "littlezen.enabled";
+const ENABLED_PREF = "myzen.enabled";
+// Saved in session files under the project's old name, Little Zen. Renaming
+// it would bring little windows back as normal windows after an update.
 const SESSION_MARK = "littleZen";
 const MOST_RECENT_SPACE = "most-recent-space";
-const PREVIOUS_TAB_COMMAND = "littlezen:previous-tab";
-const CURRENT_SPACE_TAB_COMMAND = "littlezen:current-space-tab";
-const CLIPBOARD_COMMAND = "littlezen:clipboard";
+const PREVIOUS_TAB_COMMAND = "myzen:previous-tab";
+const CURRENT_SPACE_TAB_COMMAND = "myzen:current-space-tab";
+const CLIPBOARD_COMMAND = "myzen:clipboard";
 const CLOSE_ON_BACK_PREF = "zen.tabs.close-on-back-with-no-history";
-const PAGE_COLOR_PREF = "littlezen.toolbar.page-color";
-const SPACE_COLOR_PREF = "littlezen.space-theme.page-color";
-const SHORT_TAB_MENU_PREF = "littlezen.tabs.short-context-menu";
-const DUPLICATE_KEY_PREF = "littlezen.tabs.duplicate-shortcut";
-const BOOKMARKS_SIDEBAR_KEY_PREF = "littlezen.bookmarks.unbind-sidebar-shortcut";
-const PAGE_BORDER_PREF = "littlezen.page-border";
+const PAGE_COLOR_PREF = "myzen.toolbar.page-color";
+const SPACE_COLOR_PREF = "myzen.space-theme.page-color";
+const SHORT_TAB_MENU_PREF = "myzen.tabs.short-context-menu";
+const DUPLICATE_KEY_PREF = "myzen.tabs.duplicate-shortcut";
+const BOOKMARKS_SIDEBAR_KEY_PREF = "myzen.bookmarks.unbind-sidebar-shortcut";
+const PAGE_BORDER_PREF = "myzen.page-border";
 // Tab context menu items that are left out: for any selection, for a single
 // tab, and for several selected tabs.
 const TAB_MENU_EXTRAS = [
@@ -102,7 +104,7 @@ const SIDEBAR_MENU_EXTRAS = [
   "#toolbar-context-undoCloseTab",
   "#zen-toolbar-context-tabs-right",
 ];
-const TINT_ACTOR = "LittleZenTint";
+const TINT_ACTOR = "MyZenTint";
 const WIDTH = 900;
 const HEIGHT = 640;
 const FEATURES = `titlebar,close,resizable,minimizable,scrollbars,status,width=${WIDTH},height=${HEIGHT}`;
@@ -112,7 +114,7 @@ const TOOLBAR_GRAB = 20;
 // How long to hold the promote button before its space menu opens, as for
 // Firefox's back and forward buttons.
 const SPACE_MENU_HOLD_MS = 500;
-const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
+const LINK_HANDLER_CONTRACT = "@myzen/link-handler;1";
 const LINK_HANDLER_CID = Components.ID("{f531cbf5-025c-49b1-8c6c-f08cb6efc076}");
 // Window options Firefox reads to hide an extension popup's toolbar, and to
 // mark windows it opens for a purpose of its own, such as a Mac app's sign-in.
@@ -272,7 +274,7 @@ function tearOffIntoLittleWindow(win) {
       try {
         return adoptIntoLittleWindow(win, tab, drop);
       } catch (e) {
-        console.error("[LittleZen] Opening the dropped tab normally:", e);
+        console.error("[MyZen] Opening the dropped tab normally:", e);
       }
     }
     return replaceTabsWithWindow.call(this, tab, ...args);
@@ -329,17 +331,17 @@ function onWindowOpened(win) {
       try {
         takePopup(win);
       } catch (e) {
-        console.error("[LittleZen] Leaving the popup as it is:", e);
+        console.error("[MyZen] Leaving the popup as it is:", e);
       }
       try {
         bindDuplicateTabKey(win);
       } catch (e) {
-        console.error("[LittleZen] ⌘⇧K not bound to Duplicate Tab:", e);
+        console.error("[MyZen] ⌘⇧K not bound to Duplicate Tab:", e);
       }
       try {
         unbindBookmarksSidebarKey(win);
       } catch (e) {
-        console.error("[LittleZen] ⌘B still opens the bookmarks sidebar:", e);
+        console.error("[MyZen] ⌘B still opens the bookmarks sidebar:", e);
       }
     },
     { once: true }
@@ -486,8 +488,8 @@ function hideTitlebar(win) {
 function createCloseButton(win) {
   const { document } = win;
   const button = document.createXULElement("toolbarbutton");
-  button.id = "little-zen-close";
-  button.className = "toolbarbutton-1 little-zen-window-button";
+  button.id = "my-zen-close";
+  button.className = "toolbarbutton-1 my-zen-window-button";
   button.setAttribute("tooltiptext", "Close");
   button.setAttribute("aria-label", "Close");
   button.setAttribute("image", "chrome://browser/skin/zen-icons/close.svg");
@@ -519,7 +521,7 @@ function replaceMacWindowControls(win) {
       /* Zen's monochrome controls also draw three dots on the container. */
       background-image: none !important;
     }
-    .titlebar-buttonbox-container > #little-zen-close {
+    .titlebar-buttonbox-container > #my-zen-close {
       margin-inline-start: var(--zen-toolbox-padding);
       -moz-window-dragging: no-drag;
     }
@@ -540,14 +542,14 @@ function fillMainToolbar(win) {
   const wrapper = document.getElementById("zen-appcontent-navbar-wrapper");
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
-    :root[little-zen-wide-toolbar] {
+    :root[my-zen-wide-toolbar] {
       & #zen-sidebar-top-buttons {
         max-width: fit-content;
         flex: 0 0 auto;
       }
       & #zen-appcontent-navbar-container {
-        margin-left: calc(-1 * var(--little-zen-toolbar-overlap, 0px));
-        width: calc(100% + var(--little-zen-toolbar-overlap, 0px));
+        margin-left: calc(-1 * var(--my-zen-toolbar-overlap, 0px));
+        width: calc(100% + var(--my-zen-toolbar-overlap, 0px));
       }
     }
     :root:not([zen-single-toolbar="true"], [customizing])
@@ -561,13 +563,13 @@ function fillMainToolbar(win) {
       !["zen-single-toolbar", "zen-compact-mode", "zen-right-side", "inDOMFullscreen"]
         .some(name => root.getAttribute(name) === "true") &&
       !root.hasAttribute("customizing") && buttons.parentElement === toolbox;
-    root.toggleAttribute("little-zen-wide-toolbar", expand);
+    root.toggleAttribute("my-zen-wide-toolbar", expand);
     if (expand) {
       const overlap = Math.max(0,
         wrapper.getBoundingClientRect().left - buttons.getBoundingClientRect().right);
-      root.style.setProperty("--little-zen-toolbar-overlap", `${overlap}px`);
+      root.style.setProperty("--my-zen-toolbar-overlap", `${overlap}px`);
     } else {
-      root.style.removeProperty("--little-zen-toolbar-overlap");
+      root.style.removeProperty("--my-zen-toolbar-overlap");
     }
   };
   const resize = new win.ResizeObserver(update);
@@ -712,7 +714,7 @@ function addNewFolderItem(win) {
   const menu = document.getElementById("tabContextMenu");
   if (!menu || !gZenFolders || !document.getElementById("context_zenMoveToFolder")) return;
   const item = document.createXULElement("menuitem");
-  item.id = "context_littleZenNewFolder";
+  item.id = "context_myZenNewFolder";
   item.setAttribute("label", "Add Tabs to New Folder");
   let trigger = null;
   let tabs = [];
@@ -808,7 +810,7 @@ function showNavigationButtons(win) {
   for (const button of buttons) {
     button.classList.remove("chromeclass-toolbar-additional");
   }
-  document.getElementById("little-zen-close").after(...buttons);
+  document.getElementById("my-zen-close").after(...buttons);
   // Firefox swaps reload for stop while a page loads, and Zen draws stop as
   // the same × as the close button beside it. Keep reload; ⌘. still stops.
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
@@ -899,15 +901,15 @@ function moveWindowFromUrl(win) {
 // A little window's toolbar, and a main window's space theme, take on the
 // color along the top edge of the page they show, and follow it as the page
 // changes and once it stops scrolling. The page reports that color from its
-// own process, in littlezen-tint-child.mjs.
-export class LittleZenTintParent extends JSWindowActorParent {
+// own process, in myzen-tint-child.mjs.
+export class MyZenTintParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
     const browser = this.browsingContext.embedderElement;
     const win = this.browsingContext.topChromeWindow;
     // Page processes are untrusted, so only take an RGB triple from the
     // page that's showing.
     if (
-      name !== "LittleZenTint:Color" ||
+      name !== "MyZenTint:Color" ||
       !(littleWindows.has(win) || spaceColorWindows.has(win)) ||
       this.manager !== this.browsingContext.currentWindowGlobal ||
       !Array.isArray(data) ||
@@ -927,7 +929,7 @@ function registerTintActor() {
   ChromeUtils.registerWindowActor(TINT_ACTOR, {
     parent: { esModuleURI: import.meta.url },
     child: {
-      esModuleURI: new URL("littlezen-tint-child.mjs", import.meta.url).href,
+      esModuleURI: new URL("myzen-tint-child.mjs", import.meta.url).href,
     },
     // Firefox treats web content processes as untrusted, and only runs actors
     // there that opt in.
@@ -971,9 +973,9 @@ function watchPageColor(
   }
   try {
     if (watch) {
-      page.getActor(TINT_ACTOR).sendAsyncMessage("LittleZenTint:Watch");
+      page.getActor(TINT_ACTOR).sendAsyncMessage("MyZenTint:Watch");
     } else {
-      page.getExistingActor(TINT_ACTOR)?.sendAsyncMessage("LittleZenTint:Unwatch");
+      page.getExistingActor(TINT_ACTOR)?.sendAsyncMessage("MyZenTint:Unwatch");
     }
   } catch {
     // The page can't report a color, so give the toolbar Zen's.
@@ -1003,7 +1005,7 @@ function expectPage(win) {
       browser.browsingContext?.currentWindowGlobal?.isInitialDocument &&
       !browser.webProgress?.isLoadingDocument
     ) {
-      win.document.documentElement.removeAttribute("little-zen-page-color");
+      win.document.documentElement.removeAttribute("my-zen-page-color");
     }
   }, NO_PAGE_MS);
 }
@@ -1034,7 +1036,7 @@ function showPageColor(win) {
     return;
   }
   if (!color) {
-    root.removeAttribute("little-zen-page-color");
+    root.removeAttribute("my-zen-page-color");
     return;
   }
   // Above this, dark text has more contrast than light text. Like Zen's own
@@ -1043,10 +1045,10 @@ function showPageColor(win) {
   const text = color.map(value =>
     Math.round(value * 0.12 + (light ? 0 : 255 * 0.88))
   );
-  root.style.setProperty("--little-zen-page-color", `rgb(${color.join(", ")})`);
-  root.style.setProperty("--little-zen-page-text", `rgba(${text.join(", ")}, 0.9)`);
-  root.style.setProperty("--little-zen-page-scheme", light ? "light" : "dark");
-  root.setAttribute("little-zen-page-color", "");
+  root.style.setProperty("--my-zen-page-color", `rgb(${color.join(", ")})`);
+  root.style.setProperty("--my-zen-page-text", `rgba(${text.join(", ")}, 0.9)`);
+  root.style.setProperty("--my-zen-page-scheme", light ? "light" : "dark");
+  root.setAttribute("my-zen-page-color", "");
 }
 
 // Paints the toolbar in the page's color, with text and buttons that stay
@@ -1057,15 +1059,15 @@ function matchPageColor(win) {
   const { document, gBrowser } = win;
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.textContent = `
-    :root[little-zen-page-color] #zen-appcontent-wrapper {
-      background-color: var(--little-zen-page-color);
+    :root[my-zen-page-color] #zen-appcontent-wrapper {
+      background-color: var(--my-zen-page-color);
     }
-    :root[little-zen-page-color] :is(
+    :root[my-zen-page-color] :is(
       #nav-bar toolbarbutton:not(#urlbar *),
       #urlbar:not([breakout-extend], [open], [zen-newtab])
     ) {
-      color: var(--little-zen-page-text);
-      color-scheme: var(--little-zen-page-scheme);
+      color: var(--my-zen-page-text);
+      color-scheme: var(--my-zen-page-scheme);
     }
   `;
   document.documentElement.appendChild(style);
@@ -1103,46 +1105,46 @@ function matchSpaceToPage(win) {
     "#zen-browser-background, #zen-toolbar-background"
   )) {
     const layer = html("div");
-    layer.className = "little-zen-page-background";
+    layer.className = "my-zen-page-background";
     background.append(layer);
   }
   const style = html("style");
   style.textContent = `
-    .little-zen-page-background {
+    .my-zen-page-background {
       position: absolute;
       inset: 0;
       /* Over Zen's gradient and grain, so the color matches the page. */
       z-index: 2;
       pointer-events: none;
       border-radius: inherit;
-      background-color: var(--little-zen-page-color);
+      background-color: var(--my-zen-page-color);
       opacity: 0;
       transition: opacity 0.25s ease-out, background-color 0.25s ease-out;
       @media (prefers-reduced-motion: reduce) {
         transition: none;
       }
     }
-    :root[little-zen-page-color] {
-      --little-zen-zen-text: var(--toolbox-textcolor);
-      & .little-zen-page-background {
+    :root[my-zen-page-color] {
+      --my-zen-zen-text: var(--toolbox-textcolor);
+      & .my-zen-page-background {
         opacity: 1;
       }
       /* Zen colors each space's tabs on its own element, so cover those too. */
       & :is(#navigator-toolbox, #navigator-toolbox zen-workspace, #zen-appcontent-navbar-wrapper) {
-        --toolbox-textcolor: var(--little-zen-page-text) !important;
-        --toolbox-textcolor-inactive: var(--little-zen-page-text) !important;
-        --toolbar-color: var(--little-zen-page-text) !important;
-        --toolbar-field-color: var(--little-zen-page-text) !important;
-        --toolbar-color-scheme: var(--little-zen-page-scheme) !important;
-        color-scheme: var(--little-zen-page-scheme) !important;
+        --toolbox-textcolor: var(--my-zen-page-text) !important;
+        --toolbox-textcolor-inactive: var(--my-zen-page-text) !important;
+        --toolbar-color: var(--my-zen-page-text) !important;
+        --toolbar-field-color: var(--my-zen-page-text) !important;
+        --toolbar-color-scheme: var(--my-zen-page-scheme) !important;
+        color-scheme: var(--my-zen-page-scheme) !important;
         /* Inherited text is already resolved for Zen's scheme. */
-        color: var(--little-zen-page-text) !important;
+        color: var(--my-zen-page-text) !important;
       }
       & #urlbar:is([breakout-extend], [open], [zen-newtab]) {
-        --toolbox-textcolor: var(--little-zen-zen-text) !important;
-        --toolbox-textcolor-inactive: var(--little-zen-zen-text) !important;
-        --toolbar-color: var(--little-zen-zen-text) !important;
-        --toolbar-field-color: var(--little-zen-zen-text) !important;
+        --toolbox-textcolor: var(--my-zen-zen-text) !important;
+        --toolbox-textcolor-inactive: var(--my-zen-zen-text) !important;
+        --toolbar-color: var(--my-zen-zen-text) !important;
+        --toolbar-field-color: var(--my-zen-zen-text) !important;
       }
     }
   `;
@@ -1192,20 +1194,20 @@ function matchSpaceToPage(win) {
 function outlinePage(win) {
   const css = `
     :root {
-      --little-zen-page-border: color-mix(in srgb, var(--toolbox-textcolor) 15%, transparent);
+      --my-zen-page-border: color-mix(in srgb, var(--toolbox-textcolor) 15%, transparent);
     }
-    :root[little-zen-page-color] {
-      --little-zen-page-border: color-mix(in srgb, var(--little-zen-page-text) 15%, transparent);
+    :root[my-zen-page-color] {
+      --my-zen-page-border: color-mix(in srgb, var(--my-zen-page-text) 15%, transparent);
     }
-    :root[little-zen-page-border]:not([zen-compact-mode="true"], [inDOMFullscreen="true"]) {
+    :root[my-zen-page-border]:not([zen-compact-mode="true"], [inDOMFullscreen="true"]) {
       &:not([zen-no-padding="true"]) #tabbrowser-tabpanels
         .browserSidebarContainer:not(.zen-glance-overlay) {
-        outline: 1px solid var(--little-zen-page-border);
+        outline: 1px solid var(--my-zen-page-border);
       }
       &[zen-no-padding="true"] #tabbrowser-tabpanels
         .browserSidebarContainer:not(.zen-glance-overlay, #tabbrowser-tabpanels[zen-split-view="true"] > .deck-selected)
         browser[type="content"] {
-        outline: 1px solid var(--little-zen-page-border);
+        outline: 1px solid var(--my-zen-page-border);
         outline-offset: -1px;
       }
     }
@@ -1217,7 +1219,7 @@ function outlinePage(win) {
   const root = win.document.documentElement;
   const sync = () =>
     root.toggleAttribute(
-      "little-zen-page-border",
+      "my-zen-page-border",
       Services.prefs.getBoolPref(PAGE_BORDER_PREF, true)
     );
   sync();
@@ -1363,7 +1365,7 @@ function setUpPalette(win) {
     tab && !tab.closing && tabs().includes(tab) &&
     !tab.hasAttribute("zen-empty-tab");
   const isTabSwitch = result => result?.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH ||
-    result?.commandId?.startsWith("littlezen:deferred-tab:");
+    result?.commandId?.startsWith("myzen:deferred-tab:");
   const matchesTab = (result, tab) =>
     result.type === lazy.UrlbarShared.RESULT_TYPE.TAB_SWITCH &&
     tab.linkedBrowser.currentURI.spec === result.payload.url &&
@@ -1474,7 +1476,7 @@ function setUpPalette(win) {
         gBrowser.selectedTab = tab;
         tab.linkedBrowser.focus();
       }
-    }).catch(e => console.error("[LittleZen] Switch to Tab:", e));
+    }).catch(e => console.error("[MyZen] Switch to Tab:", e));
   };
   const startQuery = controller.startQuery;
   controller.startQuery = function (queryContext) {
@@ -1517,7 +1519,7 @@ function setUpPalette(win) {
     context.results = context.results.filter(
       result => result.commandId !== PREVIOUS_TAB_COMMAND && result.commandId !== CLIPBOARD_COMMAND &&
         result.commandId !== CURRENT_SPACE_TAB_COMMAND &&
-        !result.commandId?.startsWith("littlezen:deferred-tab:")
+        !result.commandId?.startsWith("myzen:deferred-tab:")
     );
     const query = context.searchString.trim().toLocaleLowerCase();
     if (query && !littleWindows.has(win)) {
@@ -1544,7 +1546,7 @@ function setUpPalette(win) {
           },
         });
         result.providerName = "ZenUrlbarProviderGlobalActions";
-        result.commandId = `littlezen:deferred-tab:${tab.zenSyncId}`;
+        result.commandId = `myzen:deferred-tab:${tab.zenSyncId}`;
         const provider = lazy.ProvidersManager.getInstanceForSap("urlbar").getProvider(result.providerName);
         result.payload.viewTemplate = provider.getViewTemplate(result);
         result.payload.viewUpdate = provider.getViewUpdate(result);
@@ -1659,26 +1661,26 @@ function setUpPalette(win) {
     :root[zen-compact-mode="true"] .titlebar-buttonbox-container {
       padding-left: 8px !important;
     }
-    :root[little-zen-compact-palette] #zen-appcontent-navbar-wrapper {
-      height: var(--little-zen-palette-toolbar-height, var(--zen-element-separation, 0px)) !important;
+    :root[my-zen-compact-palette] #zen-appcontent-navbar-wrapper {
+      height: var(--my-zen-palette-toolbar-height, var(--zen-element-separation, 0px)) !important;
       min-height: 0 !important;
       overflow: visible !important;
       contain: none !important;
       transition: none !important;
     }
-    :root[little-zen-compact-palette] #zen-appcontent-navbar-container { opacity: 1 !important; }
-    :root[little-zen-compact-palette] #tabbrowser-tabpanels .browserContainer {
-      --margin-top-fix: var(--little-zen-palette-page-margin, 0px) !important;
-      margin-top: var(--little-zen-palette-page-margin, 0px) !important;
+    :root[my-zen-compact-palette] #zen-appcontent-navbar-container { opacity: 1 !important; }
+    :root[my-zen-compact-palette] #tabbrowser-tabpanels .browserContainer {
+      --margin-top-fix: var(--my-zen-palette-page-margin, 0px) !important;
+      margin-top: var(--my-zen-palette-page-margin, 0px) !important;
       transition: none !important;
     }
-    :root[little-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #little-zen-promote, .little-zen-window-button, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
+    :root[my-zen-compact-palette] :is(#nav-bar, #unified-extensions-button, #my-zen-promote, .my-zen-window-button, #zen-appcontent-navbar-wrapper .zen-toolbar-background, #zen-appcontent-navbar-wrapper .titlebar-buttonbox-container) {
       visibility: hidden !important;
       pointer-events: none !important;
       background: transparent !important;
       box-shadow: none !important;
     }
-    :root[little-zen-compact-palette] #urlbar[zen-newtab] {
+    :root[my-zen-compact-palette] #urlbar[zen-newtab] {
       visibility: visible !important;
       pointer-events: auto !important;
       opacity: 1 !important;
@@ -1690,18 +1692,18 @@ function setUpPalette(win) {
   const freezeToolbarLayout = () => {
     const wrapper = document.getElementById("zen-appcontent-navbar-wrapper");
     const container = gBrowser.selectedBrowser?.closest(".browserContainer");
-    if (wrapper) root.style.setProperty("--little-zen-palette-toolbar-height", win.getComputedStyle(wrapper).height);
-    if (container) root.style.setProperty("--little-zen-palette-page-margin", win.getComputedStyle(container).marginTop);
-    root.setAttribute("little-zen-compact-palette", "");
+    if (wrapper) root.style.setProperty("--my-zen-palette-toolbar-height", win.getComputedStyle(wrapper).height);
+    if (container) root.style.setProperty("--my-zen-palette-page-margin", win.getComputedStyle(container).marginTop);
+    root.setAttribute("my-zen-compact-palette", "");
   };
   const syncToolbar = () => {
     currentSession();
     if (isCompact() && bar.hasAttribute("zen-newtab")) {
-      if (!root.hasAttribute("little-zen-compact-palette")) freezeToolbarLayout();
+      if (!root.hasAttribute("my-zen-compact-palette")) freezeToolbarLayout();
     } else {
-      root.removeAttribute("little-zen-compact-palette");
-      root.style.removeProperty("--little-zen-palette-toolbar-height");
-      root.style.removeProperty("--little-zen-palette-page-margin");
+      root.removeAttribute("my-zen-compact-palette");
+      root.style.removeProperty("--my-zen-palette-toolbar-height");
+      root.style.removeProperty("--my-zen-palette-page-margin");
     }
   };
   const observer = new win.MutationObserver(syncToolbar);
@@ -1751,7 +1753,7 @@ function closeTabsOnBack(win) {
   const { gBrowser, gZenCommonActions: actions } = win;
   const shouldClose = actions?.shouldCloseTabOnBack;
   if (typeof shouldClose !== "function") {
-    console.error("[LittleZen] Back-to-close hook is gone, Back keeps Zen's rule");
+    console.error("[MyZen] Back-to-close hook is gone, Back keeps Zen's rule");
     return;
   }
   actions.shouldCloseTabOnBack = function (...args) {
@@ -1789,7 +1791,7 @@ function trackSyncedTabCopies() {
   const sync = lazy.ZenWindowSync;
   const open = sync?.on_TabOpen;
   if (typeof open !== "function") {
-    console.error("[LittleZen] Window sync hook is gone, closing a tab may show another window's tab");
+    console.error("[MyZen] Window sync hook is gone, closing a tab may show another window's tab");
     return;
   }
   sync.on_TabOpen = function (event, ...args) {
@@ -1817,7 +1819,7 @@ function keepCloseHistoryPerWindow(win) {
   const { gBrowser } = win;
   const findTabToBlurTo = gBrowser._findTabToBlurTo;
   if (typeof findTabToBlurTo !== "function") {
-    console.error("[LittleZen] Tab close hook is gone, closing a tab may show another window's tab");
+    console.error("[MyZen] Tab close hook is gone, closing a tab may show another window's tab");
     return;
   }
   const copies = new Set();
@@ -1871,7 +1873,7 @@ function limitPaletteProviders() {
     try {
       target = promoteTarget(win);
     } catch (e) {
-      console.error("[LittleZen] No spaces in the palette:", e);
+      console.error("[MyZen] No spaces in the palette:", e);
     }
     for (const space of target.spaces) {
       available.push({
@@ -1879,9 +1881,9 @@ function limitPaletteProviders() {
         // Like Zen's "Focus on", match the space's name only.
         matches: space.name,
         icon: "chrome://browser/skin/zen-icons/open.svg",
-        commandId: `littlezen:open-in-space-${space.uuid}`,
+        commandId: `myzen:open-in-space-${space.uuid}`,
         command: () =>
-          promote(win, space.uuid).catch(e => console.error("[LittleZen]", e)),
+          promote(win, space.uuid).catch(e => console.error("[MyZen]", e)),
         prettyName: space.name,
         prettyIcon: space.icon,
         accentColor: target.main?.gZenWorkspaces
@@ -2066,7 +2068,7 @@ function showExtensions(win) {
       value: true,
     });
     extensions.updateButtonVisibility();
-    win.document.getElementById("little-zen-promote").after(button);
+    win.document.getElementById("my-zen-promote").after(button);
   }
 
   const overflowPinned = () => {
@@ -2130,7 +2132,7 @@ function describeAsNormalWindow() {
       proto = Object.getPrototypeOf(proto);
     }
     if (!type) {
-      console.error("[LittleZen] Extension window type hook is gone, extensions see little windows as popups");
+      console.error("[MyZen] Extension window type hook is gone, extensions see little windows as popups");
       return true;
     }
     Object.defineProperty(Window.prototype, "type", {
@@ -2177,7 +2179,7 @@ function squarePageTop(win) {
 function addSpaceMenu(win, button) {
   const { document } = win;
   const popup = document.createXULElement("menupopup");
-  popup.id = "little-zen-space-menu";
+  popup.id = "my-zen-space-menu";
   popup.addEventListener("popupshowing", event => {
     if (event.target === popup) {
       fillSpaceMenu(win, popup);
@@ -2185,7 +2187,7 @@ function addSpaceMenu(win, button) {
   });
   popup.addEventListener("command", event => {
     const space = event.target.getAttribute("zen-workspace-id");
-    promote(win, space).catch(e => console.error("[LittleZen]", e));
+    promote(win, space).catch(e => console.error("[MyZen]", e));
   });
   document.getElementById("mainPopupSet").append(popup);
   button.setAttribute("context", popup.id);
@@ -2269,7 +2271,7 @@ function setUpLittleWindow(win) {
   keepNewPagesInWindow(win);
 
   const button = win.document.createXULElement("toolbarbutton");
-  button.id = "little-zen-promote";
+  button.id = "my-zen-promote";
   button.className = "toolbarbutton-1";
   button.setAttribute("tooltiptext", "Open in main window (⌘O)");
   button.setAttribute("image", "chrome://browser/skin/zen-icons/open.svg");
@@ -2278,12 +2280,12 @@ function setUpLittleWindow(win) {
   try {
     spaceMenu = addSpaceMenu(win, button);
   } catch (e) {
-    console.error("[LittleZen] Space menu not added:", e);
+    console.error("[MyZen] Space menu not added:", e);
   }
   button.addEventListener("command", () => {
     // Releasing a press that opened the menu isn't a click on the button.
     if (!spaceMenu || spaceMenu.state === "closed") {
-      promote(win).catch(e => console.error("[LittleZen]", e));
+      promote(win).catch(e => console.error("[MyZen]", e));
     }
   });
   showExtensions(win);
@@ -2300,7 +2302,7 @@ function setUpLittleWindow(win) {
       ) {
         event.preventDefault();
         event.stopPropagation();
-        promote(win).catch(e => console.error("[LittleZen]", e));
+        promote(win).catch(e => console.error("[MyZen]", e));
       }
     },
     true
@@ -2325,7 +2327,7 @@ function forgetLittleWindows() {
   const store = lazy.ZenSessionStore;
   const onFileRead = store.onFileRead;
   if (typeof onFileRead !== "function") {
-    console.error("[LittleZen] Session hook is gone, windows may come back");
+    console.error("[MyZen] Session hook is gone, windows may come back");
     return;
   }
   store.onFileRead = function (state) {
@@ -2342,7 +2344,7 @@ function installHook() {
   const manager = lazy.gZenSpaceRoutingManager;
   const original = manager.getWindowForExternalUri;
   if (typeof original !== "function") {
-    console.error("[LittleZen] External link hook is gone, nothing installed");
+    console.error("[MyZen] External link hook is gone, nothing installed");
     return;
   }
   getNormalWindow = original;
@@ -2351,12 +2353,12 @@ function installHook() {
   try {
     registerTintActor();
   } catch (e) {
-    console.error("[LittleZen] Toolbar page color not installed:", e);
+    console.error("[MyZen] Toolbar page color not installed:", e);
   }
   try {
     describeAsNormalWindow();
   } catch (e) {
-    console.error("[LittleZen] Extension window type not installed:", e);
+    console.error("[MyZen] Extension window type not installed:", e);
   }
   manager.getWindowForExternalUri = function (uri, fallback) {
     try {
@@ -2366,7 +2368,7 @@ function installHook() {
         return { browserDOMWindow: { openURI: () => null } };
       }
     } catch (e) {
-      console.error("[LittleZen] Falling back to a normal tab:", e);
+      console.error("[MyZen] Falling back to a normal tab:", e);
     }
     return original.call(this, uri, fallback);
   };
@@ -2412,19 +2414,19 @@ function handleLinksWithoutMainWindow(manager) {
           cmdLine.preventDefault = true;
         }
       } catch (e) {
-        console.error("[LittleZen] Opening the link normally:", e);
+        console.error("[MyZen] Opening the link normally:", e);
       }
     },
   };
   Components.manager
     .QueryInterface(Ci.nsIComponentRegistrar)
-    .registerFactory(LINK_HANDLER_CID, "Little Zen links", LINK_HANDLER_CONTRACT, {
+    .registerFactory(LINK_HANDLER_CID, "my-zen links", LINK_HANDLER_CONTRACT, {
       createInstance: iid => handler.QueryInterface(iid),
     });
   // Handlers run in name order, so this comes before Firefox's own.
   Services.catMan.addCategoryEntry(
     "command-line-handler",
-    "l-littlezen",
+    "l-myzen",
     LINK_HANDLER_CONTRACT,
     false,
     true
@@ -2438,51 +2440,51 @@ function onWindowReady(win) {
     try {
       installHook();
     } catch (e) {
-      console.error("[LittleZen] Not installed:", e);
+      console.error("[MyZen] Not installed:", e);
     }
   }
   if (littleWindows.has(win)) {
     try {
       setUpLittleWindow(win);
     } catch (e) {
-      console.error("[LittleZen] Window setup failed:", e);
+      console.error("[MyZen] Window setup failed:", e);
       Cu.reportError(e);
     }
   } else if (win.toolbar.visible && win.gZenWorkspaces) {
     try {
       styleSidebar(win);
     } catch (e) {
-      console.error("[LittleZen] Sidebar not restyled:", e);
+      console.error("[MyZen] Sidebar not restyled:", e);
     }
     try {
       replaceMacWindowControls(win);
     } catch (e) {
-      console.error("[LittleZen] Window controls not replaced:", e);
+      console.error("[MyZen] Window controls not replaced:", e);
     }
     try {
       addNewFolderItem(win);
     } catch (e) {
-      console.error("[LittleZen] New folder item not added:", e);
+      console.error("[MyZen] New folder item not added:", e);
     }
     try {
       shortenTabMenus(win);
     } catch (e) {
-      console.error("[LittleZen] Tab menu not shortened:", e);
+      console.error("[MyZen] Tab menu not shortened:", e);
     }
     try {
       nameFolderRemoval(win);
     } catch (e) {
-      console.error("[LittleZen] Folder removal item not renamed:", e);
+      console.error("[MyZen] Folder removal item not renamed:", e);
     }
     try {
       renameFolderOnDoubleClick(win);
     } catch (e) {
-      console.error("[LittleZen] Folder double-click rename not added:", e);
+      console.error("[MyZen] Folder double-click rename not added:", e);
     }
     try {
       outlinePage(win);
     } catch (e) {
-      console.error("[LittleZen] Page border not added:", e);
+      console.error("[MyZen] Page border not added:", e);
     }
   }
   if (
@@ -2497,12 +2499,12 @@ function onWindowReady(win) {
     try {
       tearOffIntoLittleWindow(win);
     } catch (e) {
-      console.error("[LittleZen] Tab tear-off hook not installed:", e);
+      console.error("[MyZen] Tab tear-off hook not installed:", e);
     }
     try {
       matchSpaceToPage(win);
     } catch (e) {
-      console.error("[LittleZen] Space theme page color not installed:", e);
+      console.error("[MyZen] Space theme page color not installed:", e);
     }
   }
   if (win.gURLBar && win.gBrowser) setUpPalette(win);
@@ -2510,17 +2512,17 @@ function onWindowReady(win) {
     try {
       floatFindBar(win);
     } catch (e) {
-      console.error("[LittleZen] Floating find bar not installed:", e);
+      console.error("[MyZen] Floating find bar not installed:", e);
     }
     try {
       closeTabsOnBack(win);
     } catch (e) {
-      console.error("[LittleZen] Back-to-close setup failed:", e);
+      console.error("[MyZen] Back-to-close setup failed:", e);
     }
     try {
       keepCloseHistoryPerWindow(win);
     } catch (e) {
-      console.error("[LittleZen] Per-window close history setup failed:", e);
+      console.error("[MyZen] Per-window close history setup failed:", e);
     }
   }
 }
@@ -2531,12 +2533,12 @@ function onProfileReady() {
   try {
     forgetLittleWindows();
   } catch (e) {
-    console.error("[LittleZen] Session hook not installed:", e);
+    console.error("[MyZen] Session hook not installed:", e);
   }
   try {
     trackSyncedTabCopies();
   } catch (e) {
-    console.error("[LittleZen] Window sync hook not installed:", e);
+    console.error("[MyZen] Window sync hook not installed:", e);
   }
 }
 

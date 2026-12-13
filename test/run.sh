@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Tests Little Zen against the installed Zen, using a throwaway profile. Neither
+# Tests my-zen against the installed Zen, using a throwaway profile. Neither
 # the app nor your real profiles are modified.
 #
 # Overrides:
 #   ZEN_APP              Path to the Zen app bundle
 #   FX_AUTOCONFIG_UTILS  Path to an fx-autoconfig chrome/utils folder
-#   LITTLE_ZEN_VISIBLE   Set to 1 to show real windows and check focus, which
+#   MY_ZEN_VISIBLE       Set to 1 to show real windows and check focus, which
 #                        takes over the screen for about a minute
 set -eu
 setopt NULL_GLOB
@@ -15,7 +15,7 @@ RESULTS="$HERE/results"
 APP=${ZEN_APP:-"/Applications/Zen Browser.app"}
 RESOURCES="$APP/Contents/Resources"
 SUPPORT="$HOME/Library/Application Support/zen"
-VISIBLE=${LITTLE_ZEN_VISIBLE:-0}
+VISIBLE=${MY_ZEN_VISIBLE:-0}
 
 if [[ ! -f "$RESOURCES/config.js" ]]; then
   echo "fx-autoconfig is not installed in $APP" >&2
@@ -32,18 +32,18 @@ if [[ -z "$UTILS" ]]; then
   UTILS=${boot_files[1]:h}
 fi
 
-PROFILE=$(mktemp -d "${TMPDIR:-/tmp}/little-zen.XXXXXX")
+PROFILE=$(mktemp -d "${TMPDIR:-/tmp}/my-zen.XXXXXX")
 trap 'rm -rf "$PROFILE"' EXIT
 
 mkdir -p "$PROFILE/chrome/JS" "$RESULTS"
 cp -R "$UTILS" "$PROFILE/chrome/utils"
-cp "$HERE/../src/littlezen.sys.mjs" "$HERE/../src/littlezen-extensions.sys.mjs" \
-  "$HERE/../src/littlezen-findbar.sys.mjs" "$HERE/../src/littlezen-performance.sys.mjs" \
-  "$HERE/../src/littlezen-spaces.sys.mjs" "$HERE/../src/littlezen-tint-child.mjs" \
-  "$HERE/../src/littlezen-update.sys.mjs" \
-  "$HERE/littlezen-test.sys.mjs" "$PROFILE/chrome/JS/"
+cp "$HERE/../src/myzen.sys.mjs" "$HERE/../src/myzen-extensions.sys.mjs" \
+  "$HERE/../src/myzen-findbar.sys.mjs" "$HERE/../src/myzen-performance.sys.mjs" \
+  "$HERE/../src/myzen-spaces.sys.mjs" "$HERE/../src/myzen-tint-child.mjs" \
+  "$HERE/../src/myzen-update.sys.mjs" \
+  "$HERE/myzen-test.sys.mjs" "$PROFILE/chrome/JS/"
 cp "$HERE/user.js" "$PROFILE/user.js"
-cp -R "$HERE/extension" "$PROFILE/littlezen-test-extension"
+cp -R "$HERE/extension" "$PROFILE/myzen-test-extension"
 rm -f "$RESULTS"/*
 
 snapshot() {
@@ -65,7 +65,7 @@ before=$(snapshot)
 for phase in 1 2 3 4; do
   code=0
   # Perl's alarm survives exec, so a hung run gets killed.
-  LITTLE_ZEN_PHASE=$phase LITTLE_ZEN_RESULTS=$RESULTS LITTLE_ZEN_VISIBLE=$VISIBLE \
+  MY_ZEN_PHASE=$phase MY_ZEN_RESULTS=$RESULTS MY_ZEN_VISIBLE=$VISIBLE \
     perl -e 'alarm 150; exec @ARGV' \
     "$APP/Contents/MacOS/zen" $flags > "$RESULTS/run$phase.log" 2>&1 || code=$?
   echo "phase $phase exit: $code"

@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name        Little Zen pinned extension order
+// @name        my-zen pinned extension order
 // @description Reorders pinned extensions by dragging them
 // @version     0.1.0
 // ==/UserScript==
@@ -10,13 +10,13 @@ ChromeUtils.defineESModuleGetters(lazy, {
     "moz-src:///browser/components/customizableui/CustomizableUI.sys.mjs",
 });
 
-const PREF = "littlezen.extensions.drag-reorder";
+const PREF = "myzen.extensions.drag-reorder";
 const THRESHOLD = 5;
 const SETTLE = "transform 150ms ease";
 const enabled = () => Services.prefs.getBoolPref(PREF, true);
 
 // Pinned extensions are web extension widgets placed in a toolbar area. Zen and
-// Little Zen may show them outside that toolbar, but the placement stays there.
+// my-zen may show them outside that toolbar, but the placement stays there.
 function pinnedPlacement(node) {
   const CUI = lazy.CustomizableUI;
   if (!node?.classList?.contains("unified-extensions-item") || !node.id ||
@@ -151,7 +151,7 @@ function setUpWindow(win) {
       item.style.removeProperty("transform");
     }
     node.style.zIndex = "1";
-    node.setAttribute("little-zen-dragging", "true");
+    node.setAttribute("my-zen-dragging", "true");
     return true;
   };
 
@@ -207,7 +207,7 @@ function setUpWindow(win) {
     try {
       node.releasePointerCapture(press?.pointerId);
     } catch {}
-    node.removeAttribute("little-zen-dragging");
+    node.removeAttribute("my-zen-dragging");
     if (!changed) {
       for (const item of items) {
         item.style.transition = SETTLE;
@@ -227,7 +227,7 @@ function setUpWindow(win) {
     try {
       savePosition(node, newOrder);
     } catch (e) {
-      console.error("[LittleZen] Pinned extension order not saved:", e);
+      console.error("[MyZen] Pinned extension order not saved:", e);
     }
     const after = node.getBoundingClientRect();
     if (after.width) {

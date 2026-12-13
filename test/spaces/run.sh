@@ -11,7 +11,7 @@ if [[ -z "$UTILS" ]]; then
   boots=("$SUPPORT"/Profiles/*/chrome/utils/boot.sys.mjs)
   UTILS=${boots[1]:h}
 fi
-PROFILE=$(mktemp -d "${TMPDIR:-/tmp}/little-zen-spaces.XXXXXX")
+PROFILE=$(mktemp -d "${TMPDIR:-/tmp}/my-zen-spaces.XXXXXX")
 trap 'rm -rf "$PROFILE"' EXIT
 mkdir -p "$PROFILE/chrome/JS" "$RESULTS"
 cp -R "$UTILS" "$PROFILE/chrome/utils"
@@ -22,13 +22,13 @@ for phase in 1 2 3 4 5 6; do
   no_helper=0
   if [[ $phase == 5 ]]; then
     no_helper=1
-    rm "$PROFILE/chrome/JS/littlezen-spaces.sys.mjs"
-    /usr/bin/sed 's|import { getDeferredTabs, restoreSpace } from "./littlezen-spaces.sys.mjs";|const getDeferredTabs = () => [];|' "$HERE/../../src/littlezen.sys.mjs" > "$PROFILE/chrome/JS/littlezen.sys.mjs"
+    rm "$PROFILE/chrome/JS/myzen-spaces.sys.mjs"
+    /usr/bin/sed 's|import { getDeferredTabs, restoreSpace } from "./myzen-spaces.sys.mjs";|const getDeferredTabs = () => [];|' "$HERE/../../src/myzen.sys.mjs" > "$PROFILE/chrome/JS/myzen.sys.mjs"
   elif [[ $phase == 6 ]]; then
-    cp "$HERE/../../src/littlezen.sys.mjs" "$HERE/../../src/littlezen-spaces.sys.mjs" "$PROFILE/chrome/JS/"
+    cp "$HERE/../../src/myzen.sys.mjs" "$HERE/../../src/myzen-spaces.sys.mjs" "$PROFILE/chrome/JS/"
   fi
   code=0
-  LITTLE_ZEN_SPACES_PHASE=$phase LITTLE_ZEN_SPACES_RESULTS="$RESULTS" LITTLE_ZEN_SPACES_NO_HELPER=$no_helper \
+  MY_ZEN_SPACES_PHASE=$phase MY_ZEN_SPACES_RESULTS="$RESULTS" MY_ZEN_SPACES_NO_HELPER=$no_helper \
     perl -e 'alarm 150; exec @ARGV' "$APP/Contents/MacOS/zen" \
     --profile "$PROFILE" --no-remote --headless > "$RESULTS/run$phase.log" 2>&1 || code=$?
   echo "phase $phase exit: $code"

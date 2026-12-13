@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name        Little Zen window startup performance
+// @name        my-zen window startup performance
 // @description Avoids repeated workspace DOM scans during native window startup
 // @version     0.1.0
 // ==/UserScript==
@@ -8,7 +8,7 @@ const patched = new WeakSet();
 const SCROLL_BUTTON = ".zen-workspace-scroll-to-tab";
 
 export function cacheWorkspaceButton(win) {
-  if (!Services.prefs.getBoolPref("littlezen.window-performance.enabled", true)) return;
+  if (!Services.prefs.getBoolPref("myzen.window-performance.enabled", true)) return;
   const Workspace = win.customElements.get("zen-workspace");
   if (!Workspace || patched.has(Workspace)) return;
   patched.add(Workspace);

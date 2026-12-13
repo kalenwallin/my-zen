@@ -6,7 +6,7 @@
     "pinnedTabs": 551,
     "spaces": 19
   },
-  "setup": "Visible isolated profile; Little Zen 0.5.0 loaded in both conditions; helper off/on/on/off; default tab loading preferences; no user extensions or styles",
+  "setup": "Visible isolated profile; my-zen 0.5.0 loaded in both conditions; helper off/on/on/off; default tab loading preferences; no user extensions or styles",
   "conditions": {
     "baseline": {
       "samples": 8,

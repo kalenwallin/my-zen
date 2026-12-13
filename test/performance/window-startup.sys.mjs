@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name Little Zen native window startup benchmark
+// @name my-zen native window startup benchmark
 // @description Measures native Zen window creation in an isolated profile
 // ==/UserScript==
 
-const output = Services.env.get("LITTLE_ZEN_BENCHMARK_RESULTS");
+const output = Services.env.get("MY_ZEN_BENCHMARK_RESULTS");
 let started = false;
 
 async function benchmark(main) {
@@ -61,8 +61,8 @@ async function benchmark(main) {
   Services.obs.addObserver(beforeShow, "browser-window-before-show");
   Services.obs.addObserver(delayed, "browser-delayed-startup-finished");
   try {
-    const counts = (Services.env.get("LITTLE_ZEN_BENCHMARK_TABS") || "0,100,551").split(",").map(Number);
-    const samples = Number(Services.env.get("LITTLE_ZEN_BENCHMARK_SAMPLES") || 3);
+    const counts = (Services.env.get("MY_ZEN_BENCHMARK_TABS") || "0,100,551").split(",").map(Number);
+    const samples = Number(Services.env.get("MY_ZEN_BENCHMARK_SAMPLES") || 3);
     for (let index = main.gZenWorkspaces.getWorkspaces().length; index < 19; index++) {
       await main.gZenWorkspaces.createAndSaveWorkspace(`Benchmark Space ${index + 1}`);
     }
@@ -87,13 +87,13 @@ async function benchmark(main) {
       await wait(() => main.gZenWorkspaces.allStoredTabs.filter(tab => tab.pinned).length === count, `restoring ${count} pins`);
       await sleep(1000);
       for (let sample = 0; sample < samples; sample++) {
-        const paired = Services.env.get("LITTLE_ZEN_BENCHMARK_PAIRED") === "1";
+        const paired = Services.env.get("MY_ZEN_BENCHMARK_PAIRED") === "1";
         // ABBA ordering reduces drift from warmup, load and thermal changes.
-        if (paired) Services.prefs.setBoolPref("littlezen.window-performance.enabled", [1, 2].includes(sample % 4));
-        if (Services.env.get("LITTLE_ZEN_BENCHMARK_PAIRED_SPACES") === "1") {
-          Services.prefs.setBoolPref("littlezen.spaces.restore-on-demand", [1, 2].includes(sample % 4));
+        if (paired) Services.prefs.setBoolPref("myzen.window-performance.enabled", [1, 2].includes(sample % 4));
+        if (Services.env.get("MY_ZEN_BENCHMARK_PAIRED_SPACES") === "1") {
+          Services.prefs.setBoolPref("myzen.spaces.restore-on-demand", [1, 2].includes(sample % 4));
         }
-        const profileMode = Services.env.get("LITTLE_ZEN_BENCHMARK_PROFILE");
+        const profileMode = Services.env.get("MY_ZEN_BENCHMARK_PROFILE");
         const profile = profileMode === "all" || (profileMode === "1" && sample === 0);
         if (profile) Services.profiler.StartProfiler(1000000, 1, ["js", "stackwalk"], ["GeckoMain"]);
         const record = { pinned: count, spaces: spaces.length, sample, started: Date.now() };
@@ -108,12 +108,12 @@ async function benchmark(main) {
         record.ready = Date.now() - record.started;
         record.restoredPins = win.gZenWorkspaces.allStoredTabs.filter(tab => tab.pinned).length;
         record.restoredSpaces = win.gZenWorkspaces.getWorkspaces().length;
-        const { getDeferredTabs, installed } = Services.env.get("LITTLE_ZEN_BENCHMARK_SCRIPT") === "1"
-          ? ChromeUtils.importESModule("chrome://userscripts/content/littlezen-spaces.sys.mjs")
+        const { getDeferredTabs, installed } = Services.env.get("MY_ZEN_BENCHMARK_SCRIPT") === "1"
+          ? ChromeUtils.importESModule("chrome://userscripts/content/myzen-spaces.sys.mjs")
           : { getDeferredTabs: () => [] };
         record.deferredPins = getDeferredTabs(win).filter(tab => tab.pinned).length;
         record.deferralInstalled = installed;
-        record.lazySpaces = !!installed && Services.prefs.getBoolPref("littlezen.spaces.restore-on-demand", true);
+        record.lazySpaces = !!installed && Services.prefs.getBoolPref("myzen.spaces.restore-on-demand", true);
         record.savedPins = SessionStore.getWindowState(win).windows[0].tabs.filter(tab => tab.pinned).length;
         record.loadedPins = win.gZenWorkspaces.allStoredTabs.filter(tab => tab.pinned && tab.linkedPanel).length;
         record.lazyPinned = Services.prefs.getBoolPref("browser.sessionstore.restore_pinned_tabs_on_demand", false);

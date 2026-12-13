@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Installs Little Zen into a Zen profile, or removes it with --uninstall. Zen has
+# Installs my-zen into a Zen profile, or removes it with --uninstall. Zen has
 # to be closed, because it only loads scripts at startup.
 #
 # Usage: ./install.sh [--auto-update | --uninstall] [--profile <path>]
@@ -16,8 +16,8 @@ setopt NULL_GLOB
 HERE=${0:A:h}
 APP=${ZEN_APP:-"/Applications/Zen Browser.app"}
 SUPPORT="$HOME/Library/Application Support/zen"
-SCRIPTS=(littlezen.sys.mjs littlezen-extensions.sys.mjs littlezen-findbar.sys.mjs littlezen-performance.sys.mjs littlezen-spaces.sys.mjs littlezen-tint-child.mjs littlezen-update.sys.mjs)
-SOURCE_PREF=littlezen.auto-update.source
+SCRIPTS=(myzen.sys.mjs myzen-extensions.sys.mjs myzen-findbar.sys.mjs myzen-performance.sys.mjs myzen-spaces.sys.mjs myzen-tint-child.mjs myzen-update.sys.mjs)
+SOURCE_PREF=myzen.auto-update.source
 
 uninstall=0
 auto_update=0
@@ -68,7 +68,7 @@ set_source() {
 
 if (( uninstall )); then
   # By name, so scripts an update added go too.
-  rm -f "$profile/chrome/JS/"littlezen*.mjs
+  rm -f "$profile/chrome/JS/"myzen*.mjs
   set_source ""
 else
   if [[ ! -f "$APP/Contents/Resources/config.js" ]]; then
@@ -95,9 +95,9 @@ fi
 rm -rf "$profile/startupCache" "$HOME/Library/Caches/zen/Profiles/${profile:t}/startupCache"
 
 if (( uninstall )); then
-  echo "Removed Little Zen from $profile"
+  echo "Removed my-zen from $profile"
 else
-  echo "Installed Little Zen in $profile"
+  echo "Installed my-zen in $profile"
   if (( auto_update )); then
     echo "Each time Zen quits, it copies the latest scripts from $HERE/src"
   fi

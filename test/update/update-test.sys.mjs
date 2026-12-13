@@ -1,14 +1,14 @@
 // ==UserScript==
-// @name Little Zen updater tests
+// @name my-zen updater tests
 // ==/UserScript==
-const PHASE = Number(Services.env.get("LITTLE_ZEN_UPDATE_PHASE"));
-const DIR = Services.env.get("LITTLE_ZEN_UPDATE_RESULTS");
+const PHASE = Number(Services.env.get("MY_ZEN_UPDATE_PHASE"));
+const DIR = Services.env.get("MY_ZEN_UPDATE_RESULTS");
 // The folder install.sh --auto-update named, in a copy of the clone.
-const SOURCE = Services.env.get("LITTLE_ZEN_UPDATE_SOURCE");
-const SOURCE_PREF = "littlezen.auto-update.source";
+const SOURCE = Services.env.get("MY_ZEN_UPDATE_SOURCE");
+const SOURCE_PREF = "myzen.auto-update.source";
 // Set by the copies of the scripts that only the folder has.
-const EDITED_PREF = "littlezen.update-test.edited";
-const ADDED_PREF = "littlezen.update-test.added";
+const EDITED_PREF = "myzen.update-test.edited";
+const ADDED_PREF = "myzen.update-test.added";
 const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const checks = [];
@@ -29,8 +29,8 @@ async function beforeUpdate() {
   const start = Date.now();
   while (!(await IOUtils.exists(cache)) && Date.now() - start < 90000) await sleep(500);
   check("Firefox caches the installed scripts", await IOUtils.exists(cache), cache);
-  await append("littlezen.sys.mjs", `Services.prefs.setBoolPref("${EDITED_PREF}", true);`);
-  await IOUtils.writeUTF8(PathUtils.join(SOURCE, "littlezen-added.sys.mjs"),
+  await append("myzen.sys.mjs", `Services.prefs.setBoolPref("${EDITED_PREF}", true);`);
+  await IOUtils.writeUTF8(PathUtils.join(SOURCE, "myzen-added.sys.mjs"),
     `// ==UserScript==\n// @name Added to the folder\n// ==/UserScript==\nServices.prefs.setBoolPref("${ADDED_PREF}", true);\n`);
 }
 
@@ -41,7 +41,7 @@ function afterUpdate() {
 
 async function turnedOff() {
   Services.prefs.clearUserPref(SOURCE_PREF);
-  await append("littlezen.sys.mjs", "// Edited after updates were turned off");
+  await append("myzen.sys.mjs", "// Edited after updates were turned off");
 }
 
 let started = false;

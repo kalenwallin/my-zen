@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name Little Zen deferred space integration tests
+// @name my-zen deferred space integration tests
 // ==/UserScript==
-const PHASE = Number(Services.env.get("LITTLE_ZEN_SPACES_PHASE"));
-const DIR = Services.env.get("LITTLE_ZEN_SPACES_RESULTS");
+const PHASE = Number(Services.env.get("MY_ZEN_SPACES_PHASE"));
+const DIR = Services.env.get("MY_ZEN_SPACES_RESULTS");
 const checks = [];
 const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 const { SessionStore } = ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
@@ -10,9 +10,9 @@ const { ZenSessionStore } = ChromeUtils.importESModule("resource:///modules/zen/
 const { ZenWindowSync } = ChromeUtils.importESModule("resource:///modules/zen/ZenWindowSync.sys.mjs");
 const { ZenSpacesSyncApplier } = ChromeUtils.importESModule("resource:///modules/zen/ZenSpacesSyncApplier.sys.mjs");
 const { ContextualIdentityService } = ChromeUtils.importESModule("moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs");
-const { getDeferredTabs } = Services.env.get("LITTLE_ZEN_SPACES_NO_HELPER") === "1"
+const { getDeferredTabs } = Services.env.get("MY_ZEN_SPACES_NO_HELPER") === "1"
   ? { getDeferredTabs: () => [] }
-  : ChromeUtils.importESModule("chrome://userscripts/content/littlezen-spaces.sys.mjs");
+  : ChromeUtils.importESModule("chrome://userscripts/content/myzen-spaces.sys.mjs");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const path = name => PathUtils.join(DIR, name);
 const save = done => IOUtils.writeUTF8(path(`checks-${PHASE}.txt`), checks.join("\n") + (done ? "\nDONE\n" : "\n"));
@@ -118,7 +118,7 @@ async function phaseOne(main) {
   await wait(() => third.gURLBar.view.isOpen, "palette opened before search");
   check("new-window palette input is editable", !third.gURLBar.readOnly);
   const { UrlbarShared } = ChromeUtils.importESModule("chrome://browser/content/urlbar/UrlbarShared.mjs");
-  const isTabSwitch = result => result.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH || result.commandId?.startsWith("littlezen:deferred-tab:");
+  const isTabSwitch = result => result.type === UrlbarShared.RESULT_TYPE.TAB_SWITCH || result.commandId?.startsWith("myzen:deferred-tab:");
   const localTarget = await verifyPage(third, ids[1][0], "space-1-pin-0");
   const localDocument = localTarget.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId;
   await verifyPage(third, ids[1][1], "space-1-pin-1");
@@ -146,10 +146,10 @@ async function phaseOne(main) {
     check("Enter switches to the current-space title without reloading or changing space", third.gZenWorkspaces.activeWorkspace === spaces[1] && localTarget.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId === localDocument);
     third.document.getElementById("cmd_newNavigatorTab").doCommand();
     await searchTitle();
-    check("the selected tab is excluded so another space remains a fallback", third.gURLBar.view.visibleResults[0]?.commandId === `littlezen:deferred-tab:${ids[3][0]}`);
+    check("the selected tab is excluded so another space remains a fallback", third.gURLBar.view.visibleResults[0]?.commandId === `myzen:deferred-tab:${ids[3][0]}`);
     third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.TABS };
     await searchTitle();
-    check("explicit tab search retains the matching unopened-space title", third.gURLBar.view.visibleResults.some(r => r.commandId === `littlezen:deferred-tab:${ids[3][0]}`));
+    check("explicit tab search retains the matching unopened-space title", third.gURLBar.view.visibleResults.some(r => r.commandId === `myzen:deferred-tab:${ids[3][0]}`));
   } finally {
     third.gURLBar.searchMode = null;
     localTarget.zenStaticLabel = localLabel;
@@ -186,7 +186,7 @@ async function phaseOne(main) {
   third.gURLBar.searchMode = { source: UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
   await third.gURLBar.search("zzzz-no-matching-action-zzzz");
   await third.gURLBar.lastQueryContextPromise;
-  check("an unmatched command query hides the pinned previous-tab option", !third.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+  check("an unmatched command query hides the pinned previous-tab option", !third.gURLBar.view.visibleResults.some(result => result.commandId === "myzen:previous-tab"));
   check("an empty results list keeps the typed query editable", third.gURLBar.value === "zzzz-no-matching-action-zzzz" && third.gURLBar.hasAttribute("zen-newtab"));
   third.gURLBar.searchMode = null;
   await third.gURLBar.search("");
@@ -197,13 +197,13 @@ async function phaseOne(main) {
   input.dispatchEvent(new third.InputEvent("beforeinput", { inputType: "insertText", data: query, bubbles: true, cancelable: true }));
   input.setRangeText(query, input.selectionStart, input.selectionEnd, "end");
   input.dispatchEvent(new third.InputEvent("input", { inputType: "insertText", data: query, bubbles: true }));
-  try { await wait(() => third.gURLBar.view.visibleResults.some(result => result.commandId === `littlezen:deferred-tab:${ids[3][2]}`), "deferred tab search result"); }
+  try { await wait(() => third.gURLBar.view.visibleResults.some(result => result.commandId === `myzen:deferred-tab:${ids[3][2]}`), "deferred tab search result"); }
   catch (error) {
     await IOUtils.writeJSON(path("palette-failure.json"), { value: input.value, readOnly: third.gURLBar.readOnly, focused: third.gURLBar.focused, zenNewTab: third.gURLBar.hasAttribute("zen-newtab"), visible: third.gURLBar.view.visibleResults.map(result => ({ id: result.commandId, title: result.payload.prettyName, url: result.payload.url })), wrapper: third.gURLBar.view.onQueryResults.toString().includes("getDeferredTabs") });
     throw error;
   }
   await third.gURLBar.lastQueryContextPromise;
-  const result = third.gURLBar.view.visibleResults.find(result => result.commandId === `littlezen:deferred-tab:${ids[3][2]}`);
+  const result = third.gURLBar.view.visibleResults.find(result => result.commandId === `myzen:deferred-tab:${ids[3][2]}`);
   check("Cmd+T can find a tab in an unopened space", !!result, { deferred: getDeferredTabs(third).map(tab => ({ id: tab.zenSyncId, url: tab.entries?.[(tab.index || 1) - 1]?.url })), visible: third.gURLBar.view.visibleResults.map(result => ({ id: result.commandId, title: result.payload.prettyName, url: result.payload.url })), query: third.gURLBar.value });
   check("searching does not create unopened tab rows", !third.document.getElementById(ids[3][2]));
   check("an unopened-space tab ranks above a new-page search", third.gURLBar.view.visibleResults[0]?.commandId === result.commandId);
@@ -293,11 +293,11 @@ async function reinstalled(main) {
   const fixture = await IOUtils.readJSON(path("fixture.json"));
   check("reinstalling preserves edits made without the helper", savedPins(main).length === fixture.expected);
   check("reinstalling does not resurrect a deleted deferred tab", !savedPins(main).some(tab => tab.zenSyncId === fixture.deleted));
-  Services.prefs.setBoolPref("littlezen.spaces.restore-on-demand", false);
+  Services.prefs.setBoolPref("myzen.spaces.restore-on-demand", false);
   const win = await newWindow(main);
   check("disabling the preference creates all tabs normally", tabs(win).length === fixture.expected && getDeferredTabs(win).length === 0);
   win.close(); await wait(() => win.closed, "disabled test window closed");
-  Services.prefs.clearUserPref("littlezen.spaces.restore-on-demand");
+  Services.prefs.clearUserPref("myzen.spaces.restore-on-demand");
 }
 
 async function phaseThree(main) {

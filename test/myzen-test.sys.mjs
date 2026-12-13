@@ -1,18 +1,18 @@
 // ==UserScript==
-// @name        Little Zen test harness
-// @description Drives Little Zen end to end, then quits Zen
+// @name        my-zen test harness
+// @description Drives my-zen end to end, then quits Zen
 // ==/UserScript==
 
 // This harness opens test links and quits Zen when it finishes, so it only runs
 // when test/run.sh asks for it. Copied into a real profile, it does nothing.
-const PHASE = Services.env.get("LITTLE_ZEN_PHASE");
-const RESULTS_DIR = Services.env.get("LITTLE_ZEN_RESULTS");
-const VISIBLE = Services.env.get("LITTLE_ZEN_VISIBLE") === "1";
+const PHASE = Services.env.get("MY_ZEN_PHASE");
+const RESULTS_DIR = Services.env.get("MY_ZEN_RESULTS");
+const VISIBLE = Services.env.get("MY_ZEN_VISIBLE") === "1";
 const resultPath = name => PathUtils.join(RESULTS_DIR, name);
 
 const url = name => `https://example.com/?${name}`;
 const ROUTE_DEFAULT = "most-recent-space";
-const EXTENSION_ID = "littlezen-test@example.invalid";
+const EXTENSION_ID = "myzen-test@example.invalid";
 
 const checks = [];
 const lines = () =>
@@ -64,7 +64,7 @@ async function snapshot(win, path) {
 function modules() {
   return {
     ...ChromeUtils.importESModule(
-      "chrome://userscripts/content/littlezen.sys.mjs"
+      "chrome://userscripts/content/myzen.sys.mjs"
     ),
     ...ChromeUtils.importESModule(
       "resource:///modules/BrowserWindowTracker.sys.mjs"
@@ -298,7 +298,7 @@ function harness(mods) {
       () =>
         win.gBrowser?.selectedBrowser.browsingContext?.currentWindowGlobal
           ?.documentURI?.spec === link &&
-        win.document.getElementById("little-zen-promote"),
+        win.document.getElementById("my-zen-promote"),
       `${link} loaded in its little window`
     );
     return win;
@@ -307,7 +307,7 @@ function harness(mods) {
   return { sleep, wait, openLittle };
 }
 
-const PIN_IDS = [EXTENSION_ID, "littlezen-red@example.invalid", "littlezen-blue@example.invalid"];
+const PIN_IDS = [EXTENSION_ID, "myzen-red@example.invalid", "myzen-blue@example.invalid"];
 
 // Installs the test extension plus two more pins next to it. Zen's single
 // toolbar only lays out pins consistently when they arrive together.
@@ -319,7 +319,7 @@ async function installPins(mods, win) {
   };
   const addons = [];
   if (!win.WebExtensionPolicy.getByID(EXTENSION_ID)) {
-    addons.push(await install(PathUtils.join(PathUtils.profileDir, "littlezen-test-extension")));
+    addons.push(await install(PathUtils.join(PathUtils.profileDir, "myzen-test-extension")));
   }
   for (const id of PIN_IDS.slice(1)) {
     if (win.WebExtensionPolicy.getByID(id)) continue;
@@ -328,7 +328,7 @@ async function installPins(mods, win) {
     await IOUtils.makeDirectory(dir, { ignoreExisting: true });
     await IOUtils.writeJSON(PathUtils.join(dir, "manifest.json"), {
       manifest_version: 2,
-      name: `Little Zen ${color} pin`,
+      name: `my-zen ${color} pin`,
       version: "1.0",
       browser_specific_settings: { gecko: { id } },
       browser_action: { default_title: `${color} pin`, default_area: "navbar", default_icon: "icon.svg" },
@@ -482,10 +482,10 @@ async function phaseOne(mods) {
   });
 
   await scenario("turned off", async () => {
-    Services.prefs.setBoolPref("littlezen.enabled", false);
+    Services.prefs.setBoolPref("myzen.enabled", false);
     externalOpen(url("turned-off"));
     await wait(() => urlsIn(main).includes(url("turned-off")), "link in main window");
-    Services.prefs.clearUserPref("littlezen.enabled");
+    Services.prefs.clearUserPref("myzen.enabled");
     check("turning the pref off opens links normally", urlsIn(main).includes(url("turned-off")));
     check("later links skip an open little window", little.gBrowser.tabs.length === 1 && little.gBrowser.currentURI.spec === url("opened"));
   });
@@ -505,7 +505,7 @@ async function phaseOne(mods) {
       manager.getWindowForExternalUri(Services.io.newURI(link), win);
     const count = littleWindows.size;
 
-    check("non-web links open normally", direct("file:///tmp/little-zen", main) === main);
+    check("non-web links open normally", direct("file:///tmp/my-zen", main) === main);
 
     const privateWin = main.OpenBrowserWindow({ private: true });
     await wait(() => privateWin.gZenStartup?.isReady, "private window ready");
@@ -541,7 +541,7 @@ async function phaseOne(mods) {
   await scenario("promote with button", async () => {
     const win = await openLittle(url("promote-button"));
     await sleep(1500);
-    win.document.getElementById("little-zen-promote").doCommand();
+    win.document.getElementById("my-zen-promote").doCommand();
     await wait(() => tabFor(main, url("promote-button")), "button promoted tab in main");
     await wait(() => win.closed, "little window closed after button");
     const adopted = tabFor(main, url("promote-button"));
@@ -559,15 +559,15 @@ async function phaseOne(mods) {
     const win = await openLittle(url("controls"));
     const doc = win.document;
     const bar = win.gURLBar;
-    const close = doc.getElementById("little-zen-close");
+    const close = doc.getElementById("my-zen-close");
     check("the toolbar replaces the title bar", doc.documentElement.hasAttribute("customtitlebar"));
     check("native window controls are hidden", [...doc.querySelectorAll(".titlebar-buttonbox-container")]
       .every(node => win.getComputedStyle(node).display === "none"));
     const closeBox = close.getBoundingClientRect();
     const urlbarBox = doc.getElementById("urlbar-container").getBoundingClientRect();
     check("x sits left of the address bar", closeBox.width > 0 && closeBox.right <= urlbarBox.left, [closeBox.left, closeBox.right, urlbarBox.left]);
-    check("x is the only window button", doc.querySelectorAll(".little-zen-window-button").length === 1);
-    const promoteButton = doc.getElementById("little-zen-promote");
+    check("x is the only window button", doc.querySelectorAll(".my-zen-window-button").length === 1);
+    const promoteButton = doc.getElementById("my-zen-promote");
     check("x sits on the toolbar, outside the address bar", close.parentNode === promoteButton.parentNode && !bar.contains(close));
     const looks = button => {
       const icon = win.getComputedStyle(button.querySelector(".toolbarbutton-icon"));
@@ -575,9 +575,9 @@ async function phaseOne(mods) {
       return [box.top, box.width, box.height, icon.width, icon.height, icon.padding, icon.fill, icon.color, icon.backgroundColor].join(" ");
     };
     check("x looks like the buttons after the address bar", looks(close) === looks(promoteButton), [close, promoteButton].map(looks));
-    const mainClose = main.document.getElementById("little-zen-close");
+    const mainClose = main.document.getElementById("my-zen-close");
     check("the main window has one x in Zen's window-control position",
-      main.document.querySelectorAll(".little-zen-window-button").length === 1 &&
+      main.document.querySelectorAll(".my-zen-window-button").length === 1 &&
       mainClose.parentNode === main.gZenVerticalTabsManager.actualWindowButtons &&
       mainClose.getBoundingClientRect().width > 0);
     check("the main window hides the native traffic lights", [...main.document.querySelectorAll(".titlebar-buttonbox")]
@@ -682,8 +682,8 @@ async function phaseOne(mods) {
     await wait(() => win.closed, "x closed the window");
     check("x closes the little window", win.closed);
     const second = main.OpenBrowserWindow();
-    await wait(() => second.gZenStartup?.isReady && second.document.getElementById("little-zen-close"), "second main window ready");
-    second.document.getElementById("little-zen-close").click();
+    await wait(() => second.gZenStartup?.isReady && second.document.getElementById("my-zen-close"), "second main window ready");
+    second.document.getElementById("my-zen-close").click();
     await wait(() => second.closed, "x closed the second main window");
     check("the main window x closes only its own window", second.closed && !main.closed);
     main.focus();
@@ -695,9 +695,9 @@ async function phaseOne(mods) {
     const root = doc.documentElement;
     // Holds the toolbar and the page, and is painted behind both.
     const wrapper = doc.getElementById("zen-appcontent-wrapper");
-    const close = doc.getElementById("little-zen-close");
+    const close = doc.getElementById("my-zen-close");
     const toolbarColor = () =>
-      root.hasAttribute("little-zen-page-color") ? win.getComputedStyle(wrapper).backgroundColor : null;
+      root.hasAttribute("my-zen-page-color") ? win.getComputedStyle(wrapper).backgroundColor : null;
     const brightness = node => {
       const [r, g, b] = win.getComputedStyle(node).color.match(/[\d.]+/g).map(Number);
       return (r + g + b) / 3;
@@ -769,7 +769,7 @@ async function phaseOne(mods) {
         seen.push(toolbarColor());
       }
     });
-    watcher.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+    watcher.observe(root, { attributes: true, attributeFilter: ["style", "my-zen-page-color"] });
     try {
       loadInLittle(win, `${win.gBrowser.currentURI.spec}#run`);
       await wait(() => win.gBrowser.selectedBrowser.contentTitle === "scrolled" && toolbarColor() === white, "toolbar followed the page once it stopped");
@@ -803,7 +803,7 @@ async function phaseOne(mods) {
           colors.push(toolbarColor());
         }
       });
-      observer.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+      observer.observe(root, { attributes: true, attributeFilter: ["style", "my-zen-page-color"] });
       try {
         await act();
         await wait(() => toolbarColor() === color, label);
@@ -886,13 +886,13 @@ async function phaseOne(mods) {
     runCommand(win, "cmd_newNavigatorTab");
     await wait(() => !win.gURLBar.view.isOpen, "palette closed");
 
-    Services.prefs.setBoolPref("littlezen.toolbar.page-color", false);
+    Services.prefs.setBoolPref("myzen.toolbar.page-color", false);
     try {
       check("turning the pref off gives the toolbar Zen's colors", toolbarColor() === null &&
         win.getComputedStyle(wrapper).backgroundColor === "rgba(0, 0, 0, 0)" &&
         win.getComputedStyle(close).colorScheme === win.getComputedStyle(root).colorScheme);
     } finally {
-      Services.prefs.clearUserPref("littlezen.toolbar.page-color");
+      Services.prefs.clearUserPref("myzen.toolbar.page-color");
     }
     await wait(() => toolbarColor() === pink, "page color back on");
     check("turning the pref back on restores the page's color", toolbarColor() === pink, toolbarColor());
@@ -904,10 +904,10 @@ async function phaseOne(mods) {
   await scenario("space theme page color", async () => {
     const doc = main.document;
     const root = doc.documentElement;
-    const layer = doc.querySelector("#zen-browser-background > .little-zen-page-background");
+    const layer = doc.querySelector("#zen-browser-background > .my-zen-page-background");
     const toolbox = doc.getElementById("navigator-toolbox");
     // The color the window shows, which the layer fades to.
-    const frameColor = () => root.hasAttribute("little-zen-page-color") ? root.style.getPropertyValue("--little-zen-page-color") : null;
+    const frameColor = () => root.hasAttribute("my-zen-page-color") ? root.style.getPropertyValue("--my-zen-page-color") : null;
     const painted = () => [main.getComputedStyle(layer).backgroundColor, main.getComputedStyle(layer).opacity];
     const brightness = node => {
       const [r, g, b] = main.getComputedStyle(node).color.match(/[\d.]+/g).map(Number);
@@ -926,14 +926,14 @@ async function phaseOne(mods) {
     const first = main.gBrowser.selectedTab;
 
     check("Zen's backgrounds get a page color layer", !!layer &&
-      !!doc.querySelector("#zen-toolbar-background > .little-zen-page-background"));
+      !!doc.querySelector("#zen-toolbar-background > .my-zen-page-background"));
     const darkTab = main.gBrowser.addTrustedTab(page(dark));
     main.gBrowser.selectedTab = darkTab;
     await wait(() => painted().join() === `${dark},1`, "space theme took the page's color");
     check("the main window's space theme takes the selected page's color", painted().join() === `${dark},1`, painted());
     check("sidebar text turns light on a dark page", brightness(label(darkTab)) > 200 && main.getComputedStyle(toolbox).colorScheme === "dark",
       [main.getComputedStyle(label(darkTab)).color, main.getComputedStyle(toolbox).colorScheme]);
-    check("the main window x turns light on a dark page", brightness(doc.getElementById("little-zen-close")) > 200);
+    check("the main window x turns light on a dark page", brightness(doc.getElementById("my-zen-close")) > 200);
     // The selected page's outline as [style, width, [r, g, b, alpha]].
     const pageBorder = () => {
       const style = main.getComputedStyle(main.gBrowser.selectedBrowser.closest(".browserSidebarContainer"));
@@ -955,7 +955,7 @@ async function phaseOne(mods) {
     check("the space theme follows the selected tab", frameColor() === white, frameColor());
     check("sidebar text turns dark on a light page", brightness(label(lightTab)) < 60 && main.getComputedStyle(toolbox).colorScheme === "light",
       [main.getComputedStyle(label(lightTab)).color, main.getComputedStyle(toolbox).colorScheme]);
-    check("the main window x turns dark on a light page", brightness(doc.getElementById("little-zen-close")) < 60);
+    check("the main window x turns dark on a light page", brightness(doc.getElementById("my-zen-close")) < 60);
     check("the line around a light page is dark", faint(pageBorder()) && level(pageBorder()) < 60, pageBorder());
     check("the space's own theme stays as it is", JSON.stringify(main.gZenWorkspaces.getActiveWorkspace().theme) === savedTheme &&
       background.style.getPropertyValue("--zen-main-browser-background") === zenBackground);
@@ -975,7 +975,7 @@ async function phaseOne(mods) {
         seenFrame.push(frameColor());
       }
     });
-    frameWatcher.observe(root, { attributes: true, attributeFilter: ["style", "little-zen-page-color"] });
+    frameWatcher.observe(root, { attributes: true, attributeFilter: ["style", "my-zen-page-color"] });
     const lateTab = main.gBrowser.addTrustedTab(`data:text/html,${encodeURIComponent(
       `<!doctype html><body style="margin:0"><script>setTimeout(() => document.body.innerHTML = ` +
       `'<header style="height:80px;background:${dark}">Page</header>', 700)</script>`)}`);
@@ -998,7 +998,7 @@ async function phaseOne(mods) {
     runCommand(main, "cmd_newNavigatorTab");
     await wait(() => !main.gURLBar.view.isOpen, "main palette closed");
 
-    Services.prefs.setBoolPref("littlezen.space-theme.page-color", false);
+    Services.prefs.setBoolPref("myzen.space-theme.page-color", false);
     try {
       check("turning the pref off brings back the space's theme", frameColor() === null);
       runCommand(main, "cmd_newNavigatorTab");
@@ -1008,7 +1008,7 @@ async function phaseOne(mods) {
       runCommand(main, "cmd_newNavigatorTab");
       await wait(() => !main.gURLBar.view.isOpen, "main palette closed again");
     } finally {
-      Services.prefs.clearUserPref("littlezen.space-theme.page-color");
+      Services.prefs.clearUserPref("myzen.space-theme.page-color");
     }
     await wait(() => frameColor() === red, "page color back on in the main window");
     check("turning the pref back on follows the page again", frameColor() === red, frameColor());
@@ -1025,11 +1025,11 @@ async function phaseOne(mods) {
       await wait(() => main.gZenCompactModeManager.preference === compact && root.getAttribute("zen-compact-mode") !== "true" && settled(), "compact mode off");
     }
     check("the line comes back with compact mode off", pageBorder()[0] === "solid", pageBorder());
-    Services.prefs.setBoolPref("littlezen.page-border", false);
+    Services.prefs.setBoolPref("myzen.page-border", false);
     try {
       check("the page line can be turned off", pageBorder()[0] === "none", pageBorder());
     } finally {
-      Services.prefs.clearUserPref("littlezen.page-border");
+      Services.prefs.clearUserPref("myzen.page-border");
     }
     check("turning the page line back on restores it", pageBorder()[0] === "solid", pageBorder());
 
@@ -1075,8 +1075,8 @@ async function phaseOne(mods) {
 
     const privateWin = main.OpenBrowserWindow({ private: true });
     await wait(() => privateWin.gZenStartup?.isReady, "private window ready");
-    check("private windows keep Zen's theme", !privateWin.document.querySelector(".little-zen-page-background"));
-    privateWin.document.getElementById("little-zen-close").click();
+    check("private windows keep Zen's theme", !privateWin.document.querySelector(".my-zen-page-background"));
+    privateWin.document.getElementById("my-zen-close").click();
     await wait(() => privateWin.closed, "private window closed");
     check("the x also closes private main windows", privateWin.closed && !main.closed);
 
@@ -1125,7 +1125,7 @@ async function phaseOne(mods) {
       };
     };
     const inCorner = box => Math.abs(box.top - 10) <= 1 && Math.abs(box.end - 10) <= 1;
-    const count = findBar => findBar.querySelector(".little-zen-find-count");
+    const count = findBar => findBar.querySelector(".my-zen-find-count");
     const shown = (win, node) => win.getComputedStyle(node).display !== "none";
     const settled = (win, findBar, open) => {
       const style = win.getComputedStyle(findBar);
@@ -1154,28 +1154,28 @@ async function phaseOne(mods) {
     check("the find bar sits in the page's top right corner", inCorner(box), box);
     check("opening the find bar leaves the page's size alone", box.pageHeight === pageHeight, [box.pageHeight, pageHeight]);
     await sleep(1000);
-    check("a page with no vivid color keeps Zen's accent", !findBar.hasAttribute("little-zen-page-accent") &&
-      !findBar.style.getPropertyValue("--little-zen-find-accent"), findBar.style.getPropertyValue("--little-zen-find-accent"));
+    check("a page with no vivid color keeps Zen's accent", !findBar.hasAttribute("my-zen-page-accent") &&
+      !findBar.style.getPropertyValue("--my-zen-find-accent"), findBar.style.getPropertyValue("--my-zen-find-accent"));
 
     // The card wears the sidebar and toolbar's colors, here the page's.
     const root = main.document.documentElement;
     const toolbox = main.document.getElementById("navigator-toolbox");
     const colors = (win, node) => [win.getComputedStyle(node).backgroundColor, win.getComputedStyle(node).color];
-    const pageColored = (win, bar) => colors(win, bar)[0] === win.document.documentElement.style.getPropertyValue("--little-zen-page-color");
-    await wait(() => root.hasAttribute("little-zen-page-color") && pageColored(main, findBar), "find bar took the sidebar's page color");
+    const pageColored = (win, bar) => colors(win, bar)[0] === win.document.documentElement.style.getPropertyValue("--my-zen-page-color");
+    await wait(() => root.hasAttribute("my-zen-page-color") && pageColored(main, findBar), "find bar took the sidebar's page color");
     await sleep(400);
     check("the find bar takes the sidebar's color and text color",
       pageColored(main, findBar) && colors(main, findBar)[1] === main.getComputedStyle(toolbox).color,
-      [colors(main, findBar), root.style.getPropertyValue("--little-zen-page-color"), main.getComputedStyle(toolbox).color]);
+      [colors(main, findBar), root.style.getPropertyValue("--my-zen-page-color"), main.getComputedStyle(toolbox).color]);
 
     // With the page's color off, the sidebar shows Zen's theme, here a
     // gradient across the window. The card shows it as it is at the window's
     // top right corner.
     const zenBackground = main.document.getElementById("zen-browser-background");
     const savedBackground = zenBackground.style.getPropertyValue("--zen-main-browser-background");
-    Services.prefs.setBoolPref("littlezen.space-theme.page-color", false);
+    Services.prefs.setBoolPref("myzen.space-theme.page-color", false);
     try {
-      await wait(() => !root.hasAttribute("little-zen-page-color"), "sidebar back on Zen's theme");
+      await wait(() => !root.hasAttribute("my-zen-page-color"), "sidebar back on Zen's theme");
       zenBackground.style.setProperty("--zen-main-browser-background",
         "linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255)) 0 0 / 100% 100% no-repeat");
       await wait(() => main.getComputedStyle(findBar, "::before").backgroundImage.startsWith("linear-gradient(90deg"), "find bar took Zen's gradient");
@@ -1200,7 +1200,7 @@ async function phaseOne(mods) {
       } else {
         zenBackground.style.removeProperty("--zen-main-browser-background");
       }
-      Services.prefs.clearUserPref("littlezen.space-theme.page-color");
+      Services.prefs.clearUserPref("myzen.space-theme.page-color");
     }
     await wait(() => pageColored(main, findBar), "find bar back on the page's color");
 
@@ -1234,7 +1234,7 @@ async function phaseOne(mods) {
     check("a closed find bar is hidden and lets clicks through",
       settled(main, findBar, false) && main.getComputedStyle(findBar).pointerEvents === "none");
 
-    Services.prefs.setBoolPref("littlezen.find-bar.floating", false);
+    Services.prefs.setBoolPref("myzen.find-bar.floating", false);
     try {
       findBar.open();
       await wait(() => measure(findBar).pageHeight < pageHeight, "Firefox's find bar took its row");
@@ -1243,7 +1243,7 @@ async function phaseOne(mods) {
         !shown(main, count(findBar)), measure(findBar));
       findBar.close(true);
     } finally {
-      Services.prefs.clearUserPref("littlezen.find-bar.floating");
+      Services.prefs.clearUserPref("myzen.find-bar.floating");
     }
     check("turning the pref back on floats it again", main.getComputedStyle(findBar).position === "absolute");
     main.gBrowser.removeTab(tab);
@@ -1273,11 +1273,11 @@ async function phaseOne(mods) {
     await wait(() => accentTab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === accentPage, "accent page loaded");
     await sleep(500);
     const accentBar = await openFind(main, "find bar opened on the accent page");
-    await wait(() => accentBar.hasAttribute("little-zen-page-accent"), "find bar took the page's accent");
+    await wait(() => accentBar.hasAttribute("my-zen-page-accent"), "find bar took the page's accent");
     // Mixed colors come back as color(srgb r g b / a), with channels from 0 to 1.
     const rgb = value => value.match(/[\d.]+/g).slice(0, 3)
       .map(channel => Math.round(Number(channel) * (value.startsWith("color(") ? 255 : 1)));
-    const accent = rgb(accentBar.style.getPropertyValue("--little-zen-find-accent"));
+    const accent = rgb(accentBar.style.getPropertyValue("--my-zen-find-accent"));
     const [r, g, b] = accent;
     check("the find bar's accent is the page's purple", b > r && r > g && b - g > 60, accent);
     const card = rgb(main.getComputedStyle(accentBar).backgroundColor);
@@ -1324,7 +1324,7 @@ async function phaseOne(mods) {
     const idBefore = documentId(tab.linkedBrowser);
     const win = dropOutside(tab, 1000, 300);
     check("dropping a tab outside the window opens a little window", littleWindows.has(win));
-    await wait(() => win.document?.getElementById("little-zen-promote") &&
+    await wait(() => win.document?.getElementById("my-zen-promote") &&
       documentId(win.gBrowser.selectedBrowser) === idBefore, "dropped tab adopted");
     check("the dropped page moves without reloading", documentId(win.gBrowser.selectedBrowser) === idBefore &&
       win.gBrowser.tabs.length === 1, urlsIn(win));
@@ -1356,15 +1356,15 @@ async function phaseOne(mods) {
     check("a dropped pinned tab still opens a normal window", !!pinnedWindow && !littleWindows.has(pinnedWindow));
     await closeNormal(pinnedWindow);
 
-    Services.prefs.setBoolPref("littlezen.enabled", false);
+    Services.prefs.setBoolPref("myzen.enabled", false);
     try {
       const plain = main.gBrowser.addTrustedTab(url("tear-off-disabled"));
       await loaded(plain, url("tear-off-disabled"));
       const plainWindow = dropOutside(plain, 500, 300);
-      check("with Little Zen off, a dropped tab opens a normal window", !!plainWindow && !littleWindows.has(plainWindow));
+      check("with my-zen off, a dropped tab opens a normal window", !!plainWindow && !littleWindows.has(plainWindow));
       await closeNormal(plainWindow);
     } finally {
-      Services.prefs.clearUserPref("littlezen.enabled");
+      Services.prefs.clearUserPref("myzen.enabled");
     }
     main.focus();
   });
@@ -1403,12 +1403,12 @@ async function phaseOne(mods) {
     const several = await show([first, second]);
     await hide();
     check("several selected tabs get the short context menu",
-      items(several) === "context_littleZenNewFolder context_toggleMuteSelectedTabs context_duplicateTabs context_moveTabOptions context_reopenInContainer context_closeTab" &&
+      items(several) === "context_myZenNewFolder context_toggleMuteSelectedTabs context_duplicateTabs context_moveTabOptions context_reopenInContainer context_closeTab" &&
       several[1] === "---" && tidy(several),
       several);
-    await wait(() => !main.document.getElementById("context_littleZenNewFolder"), "new folder item removed");
+    await wait(() => !main.document.getElementById("context_myZenNewFolder"), "new folder item removed");
     check("the new folder item leaves the menu when it closes",
-      !main.document.getElementById("context_littleZenNewFolder"));
+      !main.document.getElementById("context_myZenNewFolder"));
     const again = await show([first]);
     await hide();
     check("the single-tab menu is the same after the multi-tab one", again.join(" ") === single.join(" "), { single, again });
@@ -1419,7 +1419,7 @@ async function phaseOne(mods) {
       items(pinned) === "context_toggleMuteTab context_duplicateTab context_reopenInContainer context_closeTab context_closeDuplicateTabs context_zen-edit-pinned-page" && tidy(pinned),
       pinned);
     main.gBrowser.unpinTab(first);
-    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    Services.prefs.setBoolPref("myzen.tabs.short-context-menu", false);
     try {
       const full = await show([first, second]);
       await hide();
@@ -1430,9 +1430,9 @@ async function phaseOne(mods) {
         fullSingle.includes("context_reloadTab") && fullSingle.includes("context_pinTab") && fullSingle.includes("context_undoCloseTab"),
         { full, fullSingle });
       check("the full menu has Zen's Move to Folder instead of the new folder item",
-        full.includes("context_zenMoveToFolder") && !full.includes("context_littleZenNewFolder"), full);
+        full.includes("context_zenMoveToFolder") && !full.includes("context_myZenNewFolder"), full);
     } finally {
-      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+      Services.prefs.clearUserPref("myzen.tabs.short-context-menu");
     }
     const folderMenu = main.document.getElementById("zenFolderActions");
     // Without a folder's name to open on, the menu opens on a tab, which shows
@@ -1466,13 +1466,13 @@ async function phaseOne(mods) {
     check("a folder gets the short context menu",
       folder.join(" ") === "context_zenFolderRename --- context_zenFolderUnloadAll context_zenFolderNewSubfolder --- context_zenChangeFolderSpace context_zenFolderToSpace --- context_zenFolderDelete",
       folder);
-    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    Services.prefs.setBoolPref("myzen.tabs.short-context-menu", false);
     try {
       const fullFolder = await showFolder();
       check("the short folder menu can be turned off",
         fullFolder.includes("context_zenFolderRename") && fullFolder.includes("context_zenFolderUnpack"), fullFolder);
     } finally {
-      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+      Services.prefs.clearUserPref("myzen.tabs.short-context-menu");
     }
     const sidebarMenu = main.document.getElementById("toolbar-context-menu");
     const showSidebar = async () => {
@@ -1496,14 +1496,14 @@ async function phaseOne(mods) {
       sidebar.includes("toolbar-context-openANewTab") && sidebar.includes("zen-context-menu-new-folder-toolbar") &&
       !sidebar.some(id => /live-folder|reloadSelected|bookmarkSelected|selectAllTabs|undoCloseTab|tabs-right/.test(id)) && tidy(sidebar),
       sidebar);
-    Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
+    Services.prefs.setBoolPref("myzen.tabs.short-context-menu", false);
     try {
       const fullSidebar = await showSidebar();
       check("the short sidebar menu can be turned off",
         fullSidebar.includes("toolbar-context-reloadSelectedTab") && fullSidebar.includes("zen-panel-ui-live-folder-create") && fullSidebar.includes("toolbar-context-undoCloseTab") &&
         fullSidebar.includes("zen-toolbar-context-tabs-right"), fullSidebar);
     } finally {
-      Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
+      Services.prefs.clearUserPref("myzen.tabs.short-context-menu");
     }
     main.gBrowser.clearMultiSelectedTabs();
     const ungroup = main.document.getElementById("context_ungroupTab");
@@ -1584,13 +1584,13 @@ async function phaseOne(mods) {
     const withEssential = await show([third, fourth]);
     await hide();
     check("a selection with an Essential gets no new folder item",
-      !withEssential.includes("context_littleZenNewFolder") && tidy(withEssential), withEssential);
+      !withEssential.includes("context_myZenNewFolder") && tidy(withEssential), withEssential);
     main.gZenPinnedTabManager.removeEssentials(third);
     await wait(() => !third.hasAttribute("zen-essential") && !third.pinned, "tab out of Essentials");
 
     await show([fourth, third]);
     const space = main.gZenWorkspaces.activeWorkspace;
-    menu.activateItem(main.document.getElementById("context_littleZenNewFolder"));
+    menu.activateItem(main.document.getElementById("context_myZenNewFolder"));
     await wait(() => third.group?.isZenFolder && third.group === fourth.group, "selected tabs in a new folder");
     const newFolder = third.group;
     await wait(() => menu.state === "closed", "tab menu closed");
@@ -1656,7 +1656,7 @@ async function phaseOne(mods) {
     await wait(() => win.closed, "little window closed");
     main.focus();
 
-    Services.prefs.setBoolPref("littlezen.tabs.duplicate-shortcut", false);
+    Services.prefs.setBoolPref("myzen.tabs.duplicate-shortcut", false);
     try {
       const plain = main.OpenBrowserWindow();
       await wait(() => plain.gBrowserInit?.delayedStartupFinished, "window without the shortcut ready");
@@ -1666,7 +1666,7 @@ async function phaseOne(mods) {
       plain.close();
       await wait(() => plain.closed, "window without the shortcut closed");
     } finally {
-      Services.prefs.clearUserPref("littlezen.tabs.duplicate-shortcut");
+      Services.prefs.clearUserPref("myzen.tabs.duplicate-shortcut");
     }
 
     // Phase two checks that this survives a restart, then resets it.
@@ -1701,7 +1701,7 @@ async function phaseOne(mods) {
     await wait(() => win.closed, "little window closed");
     main.focus();
 
-    Services.prefs.setBoolPref("littlezen.bookmarks.unbind-sidebar-shortcut", false);
+    Services.prefs.setBoolPref("myzen.bookmarks.unbind-sidebar-shortcut", false);
     try {
       const plain = main.OpenBrowserWindow();
       await wait(() => plain.gBrowserInit?.delayedStartupFinished && keyBinding(plain, id).toLowerCase() === "accel+b", "window with ⌘B ready");
@@ -1714,7 +1714,7 @@ async function phaseOne(mods) {
       plain.close();
       await wait(() => plain.closed, "window with ⌘B closed");
     } finally {
-      Services.prefs.clearUserPref("littlezen.bookmarks.unbind-sidebar-shortcut");
+      Services.prefs.clearUserPref("myzen.bookmarks.unbind-sidebar-shortcut");
     }
     main.focus();
 
@@ -1727,7 +1727,7 @@ async function phaseOne(mods) {
   });
 
   await scenario("routed space", async () => {
-    const identity = ContextualIdentityService.create("Little Zen test", "fingerprint", "blue");
+    const identity = ContextualIdentityService.create("my-zen test", "fingerprint", "blue");
     const routed = await main.gZenWorkspaces.createAndSaveWorkspace("Routed");
     routed.containerTabId = identity.userContextId;
     await main.gZenWorkspaces.saveWorkspace(routed);
@@ -1768,8 +1768,8 @@ async function phaseOne(mods) {
 
     const win = await openLittle(url("chosen-space"));
     const doc = win.document;
-    const button = doc.getElementById("little-zen-promote");
-    const menu = doc.getElementById("little-zen-space-menu");
+    const button = doc.getElementById("my-zen-promote");
+    const menu = doc.getElementById("my-zen-space-menu");
     const box = button.getBoundingClientRect();
     const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
 
@@ -1818,7 +1818,7 @@ async function phaseOne(mods) {
       bar.searchMode = mode ? { source: mods.UrlbarShared.RESULT_SOURCE[mode] } : null;
       await bar.search(text);
       await bar.lastQueryContextPromise;
-      return bar.view.visibleResults.filter(result => result.commandId?.startsWith("littlezen:open-in-space-"));
+      return bar.view.visibleResults.filter(result => result.commandId?.startsWith("myzen:open-in-space-"));
     };
     const listed = (await shownSpaces("WORKSPACES", "")).map(result => result.payload.prettyName);
     check("the palette's spaces mode lists every space to open the page in",
@@ -1830,7 +1830,7 @@ async function phaseOne(mods) {
     const others = await shownSpaces(null, "pen");
     check("other text doesn't offer spaces", others.length === 0, others.map(result => result.payload.prettyName));
     await shownSpaces(null, "chosen");
-    const index = bar.view.visibleResults.findIndex(result => result.commandId === `littlezen:open-in-space-${chosen.uuid}`);
+    const index = bar.view.visibleResults.findIndex(result => result.commandId === `myzen:open-in-space-${chosen.uuid}`);
     if (index < 0) {
       throw new Error("Open in Chosen is missing from the rendered results");
     }
@@ -1883,14 +1883,14 @@ async function phaseOne(mods) {
         const firstDocument = documentId(first.linkedBrowser);
         const count = win.gBrowser.tabs.length;
         runCommand(win, "cmd_newNavigatorTab");
-        const selected = await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0, `${label} previous tab selected`, 5000);
+        const selected = await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "myzen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0, `${label} previous tab selected`, 5000);
         await IOUtils.writeJSON(resultPath(`previous-${label}.json`), {
           url: win.gBrowser.currentURI.spec, open: win.gURLBar.view.isOpen,
           active: win.gURLBar.hasAttribute("zen-newtab"), selected: win.gURLBar.view.selectedRowIndex,
           results: win.gURLBar.view.visibleResults.map(r => ({ command: r.commandId, title: r.payload.title })),
           firstPresent: win.gBrowser.tabs.includes(first), secondPresent: win.gBrowser.tabs.includes(second),
         });
-        check(`${label}: previous tab is first and selected`, win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0);
+        check(`${label}: previous tab is first and selected`, win.gURLBar.view.visibleResults[0]?.commandId === "myzen:previous-tab" && win.gURLBar.view.selectedRowIndex === 0);
         check(`${label}: the pinned previous tab is the only tab-switch result`, win.gURLBar.view.visibleResults.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length === 1);
         check(`${label}: selection keeps the input empty`, win.gURLBar.value === "", win.gURLBar.value);
         const result = win.gURLBar.view.visibleResults[0];
@@ -1924,7 +1924,7 @@ async function phaseOne(mods) {
         const duplicateDocument = documentId(duplicate.linkedBrowser);
         win.gBrowser.selectedTab = second;
         runCommand(win, "cmd_newNavigatorTab");
-        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab" && win.gURLBar.view.visibleResults[0]?.payload.url === url(`${label}-first`) && win.gURLBar.view.selectedRowIndex === 0, `${label} duplicate previous tab ready`);
+        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "myzen:previous-tab" && win.gURLBar.view.visibleResults[0]?.payload.url === url(`${label}-first`) && win.gURLBar.view.selectedRowIndex === 0, `${label} duplicate previous tab ready`);
         pressEnter(win);
         await wait(() => win.gBrowser.selectedTab === duplicate && !win.gURLBar.hasAttribute("zen-newtab"), `${label} exact duplicate tab selected`);
         await IOUtils.writeJSON(resultPath(`previous-duplicate-${label}.json`), { expected: duplicate.id, first: first.id, selected: win.gBrowser.selectedTab.id, uri: win.gBrowser.currentURI.spec, palette: win.gURLBar.hasAttribute("zen-newtab") });
@@ -1941,7 +1941,7 @@ async function phaseOne(mods) {
         } else typeCharacter(win, "q");
         await win.gURLBar.lastQueryContextPromise;
         check(`${label}: typing returns to the input`, win.gURLBar.focused && win.gURLBar.value === "q" && win.gURLBar.view.selectedRowIndex === -1, { value: win.gURLBar.value, selected: win.gURLBar.view.selectedRowIndex });
-        check(`${label}: typing hides the pinned previous-tab option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+        check(`${label}: typing hides the pinned previous-tab option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "myzen:previous-tab"));
         if (VISIBLE) {
           win.windowUtils.sendNativeKeyEvent(0, 125, 0, "", "");
           await wait(() => win.gURLBar.view.selectedRowIndex >= 0, `${label} native arrow selected a result`);
@@ -1953,15 +1953,15 @@ async function phaseOne(mods) {
         }
         await win.gURLBar.lastQueryContextPromise;
         check(`${label}: typing after row navigation preserves the draft`, win.gURLBar.value === "qz" && win.gURLBar.view.selectedRowIndex === -1, win.gURLBar.value);
-        check(`${label}: row navigation keeps the pinned option hidden while typing`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+        check(`${label}: row navigation keeps the pinned option hidden while typing`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "myzen:previous-tab"));
         await win.gURLBar.search("");
         await win.gURLBar.lastQueryContextPromise;
-        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab", `${label} previous tab restored after clearing`);
-        check(`${label}: clearing the input restores the pinned previous-tab option`, win.gURLBar.value === "" && win.gURLBar.view.visibleResults[0]?.commandId === "littlezen:previous-tab");
+        await wait(() => win.gURLBar.view.visibleResults[0]?.commandId === "myzen:previous-tab", `${label} previous tab restored after clearing`);
+        check(`${label}: clearing the input restores the pinned previous-tab option`, win.gURLBar.value === "" && win.gURLBar.view.visibleResults[0]?.commandId === "myzen:previous-tab");
         typeCharacter(win, " ");
         await win.gURLBar.lastQueryContextPromise;
-        await wait(() => !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"), `${label} whitespace hides previous tab`);
-        check(`${label}: whitespace also hides the pinned option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "littlezen:previous-tab"));
+        await wait(() => !win.gURLBar.view.visibleResults.some(result => result.commandId === "myzen:previous-tab"), `${label} whitespace hides previous tab`);
+        check(`${label}: whitespace also hides the pinned option`, !win.gURLBar.view.visibleResults.some(result => result.commandId === "myzen:previous-tab"));
         const target = url(`${label}-typed`);
         await win.gURLBar.search(target);
         await win.gURLBar.lastQueryContextPromise;
@@ -2015,13 +2015,13 @@ async function phaseOne(mods) {
         await win.gURLBar.lastQueryContextPromise;
       };
       const pinned = () => win.gURLBar.view.visibleResults.filter(r =>
-        ["littlezen:clipboard", "littlezen:previous-tab"].includes(r.commandId));
+        ["myzen:clipboard", "myzen:previous-tab"].includes(r.commandId));
       try {
         copied = url(`${label}-clipboard`);
         if (label === "little") {
           Services.prefs.setBoolPref(pref, false);
           await open();
-          check("a single-page little window offers the clipboard link", pinned()[0]?.commandId === "littlezen:clipboard" && !pinned().some(r => r.commandId === "littlezen:previous-tab"));
+          check("a single-page little window offers the clipboard link", pinned()[0]?.commandId === "myzen:clipboard" && !pinned().some(r => r.commandId === "myzen:previous-tab"));
           await close();
           Services.prefs.setBoolPref(pref, true);
         }
@@ -2037,7 +2037,7 @@ async function phaseOne(mods) {
         await open();
         const result = win.gURLBar.view.visibleResults[0];
         const clipboardRow = [...win.gURLBar.panel.querySelectorAll(".urlbarView-row")].find(row => row.result === result);
-        check(`${label}: clipboard link is first and previous tab is second`, pinned()[0]?.commandId === "littlezen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "littlezen:previous-tab");
+        check(`${label}: clipboard link is first and previous tab is second`, pinned()[0]?.commandId === "myzen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "myzen:previous-tab");
         check(`${label}: clipboard results leave only one tab-switch row`, win.gURLBar.view.visibleResults.filter(r => r.type === mods.UrlbarShared.RESULT_TYPE.TAB_SWITCH).length === 1);
         check(`${label}: clipboard row is selected with an empty input`, win.gURLBar.view.selectedRowIndex === 0 && win.gURLBar.value === "");
         check(`${label}: clipboard uses Zen's native URL row`, result.type === mods.UrlbarShared.RESULT_TYPE.URL && result.providerName === "UrlbarProviderClipboard" && result.payload.url === copied && result.payload.icon.endsWith("clipboard.svg"));
@@ -2050,7 +2050,7 @@ async function phaseOne(mods) {
         check(`${label}: typing hides both pinned options`, pinned().length === 0 && win.gURLBar.value === "q");
         await win.gURLBar.search("");
         await win.gURLBar.lastQueryContextPromise;
-        check(`${label}: clearing restores clipboard first and previous tab second`, pinned()[0]?.commandId === "littlezen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "littlezen:previous-tab");
+        check(`${label}: clearing restores clipboard first and previous tab second`, pinned()[0]?.commandId === "myzen:clipboard" && win.gURLBar.view.visibleResults[1]?.commandId === "myzen:previous-tab");
         typeCharacter(win, " ");
         await win.gURLBar.lastQueryContextPromise;
         check(`${label}: whitespace hides both pinned options`, pinned().length === 0);
@@ -2085,7 +2085,7 @@ async function phaseOne(mods) {
         for (const text of ["plain clipboard text", "javascript:alert(1)", "https://example.com/ https://example.org/"]) {
           copied = text;
           await open();
-          check(`${label}: non-link clipboard content keeps previous tab first (${text.startsWith("javascript:") ? "script" : text.startsWith("https:") ? "multiple links" : "text"})`, !pinned().some(r => r.commandId === "littlezen:clipboard") && pinned()[0]?.commandId === "littlezen:previous-tab");
+          check(`${label}: non-link clipboard content keeps previous tab first (${text.startsWith("javascript:") ? "script" : text.startsWith("https:") ? "multiple links" : "text"})`, !pinned().some(r => r.commandId === "myzen:clipboard") && pinned()[0]?.commandId === "myzen:previous-tab");
           await close();
         }
       } finally {
@@ -2237,7 +2237,7 @@ async function phaseOne(mods) {
         const browser = target.gBrowser.selectedBrowser;
         const probe = () => {
           const title = browser.contentTitle;
-          return title?.startsWith("Little Zen scroll probe ") ? JSON.parse(title.slice("Little Zen scroll probe ".length)) : null;
+          return title?.startsWith("my-zen scroll probe ") ? JSON.parse(title.slice("my-zen scroll probe ".length)) : null;
         };
         await wait(() => probe()?.current.y === 800, `${label} scrolled fixture ready`);
         if (target.gURLBar.hasAttribute("zen-newtab")) runCommand(target, "cmd_newNavigatorTab");
@@ -2257,19 +2257,19 @@ async function phaseOne(mods) {
         };
         sample();
         runCommand(target, "cmd_newNavigatorTab");
-        await wait(() => target.gURLBar.view.isOpen && target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette opened`);
+        await wait(() => target.gURLBar.view.isOpen && target.document.documentElement.hasAttribute("my-zen-compact-palette"), `${label} compact palette opened`);
         target.gZenCompactModeManager._setElementExpandAttribute(wrapper, true, "zen-has-hover");
         await sleep(350);
         const navbar = target.document.getElementById("nav-bar");
         check(`${label}: compact palette hides the top toolbar even on hover`, target.getComputedStyle(navbar).visibility === "hidden");
         check(`${label}: compact palette also hides extension controls`, target.getComputedStyle(target.document.getElementById("unified-extensions-button")).visibility === "hidden");
-        check(`${label}: compact palette also hides the close button`, [...target.document.querySelectorAll(".little-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
+        check(`${label}: compact palette also hides the close button`, [...target.document.querySelectorAll(".my-zen-window-button")].every(button => target.getComputedStyle(button).visibility === "hidden"));
         check(`${label}: each opening starts empty with the first result selected`, target.gURLBar.value === "" && target.gURLBar.view.selectedRowIndex === 0, { value: target.gURLBar.value, selected: target.gURLBar.view.selectedRowIndex });
         check(`${label}: compact palette stays visible and focused`, target.gURLBar.view.isOpen && target.gURLBar.focused && target.getComputedStyle(target.gURLBar).visibility === "visible");
         await snapshot(target, resultPath(`compact-${label}.png`));
         target.gZenCompactModeManager._setElementExpandAttribute(wrapper, false, "zen-has-hover");
         runCommand(target, "cmd_newNavigatorTab");
-        await wait(() => !target.gURLBar.hasAttribute("zen-newtab") && !target.document.documentElement.hasAttribute("little-zen-compact-palette"), `${label} compact palette closed`);
+        await wait(() => !target.gURLBar.hasAttribute("zen-newtab") && !target.document.documentElement.hasAttribute("my-zen-compact-palette"), `${label} compact palette closed`);
         check(`${label}: closing restores normal toolbar styling`, target.getComputedStyle(navbar).visibility !== "hidden");
         target.gZenCompactModeManager._setElementExpandAttribute(wrapper, false, "zen-has-hover");
         await sleep(500);
@@ -2328,7 +2328,7 @@ async function phaseOne(mods) {
     await wait(() => win.gBrowser.currentURI.spec === url("palette-new-window"), "shift-Enter pick loaded");
     check("shift-Enter stays in the little window", win.gBrowser.tabs.length === 1 && urlsIn(main).length === tabsBefore && browserWindows().length === windowsBefore, urlsIn(win));
 
-    const terms = "little zen navigation test";
+    const terms = "my zen navigation test";
     const expected = mods.SearchService.defaultEngine.getSubmission(terms).uri.spec;
     runCommand(win, "cmd_newNavigatorTab");
     await win.gURLBar.search(terms);
@@ -2383,8 +2383,8 @@ async function phaseOne(mods) {
     const win = await openLittle(url("extensions"));
     try {
       const browser = win.gBrowser.selectedBrowser;
-      await wait(() => browser.contentTitle === "Little Zen extension active", "content script ran in the little window");
-      check("profile content scripts run in the little window", browser.contentTitle === "Little Zen extension active");
+      await wait(() => browser.contentTitle === "my-zen extension active", "content script ran in the little window");
+      check("profile content scripts run in the little window", browser.contentTitle === "my-zen extension active");
       const button = win.gUnifiedExtensions.button;
       check("the Extensions menu opens from the address bar's site button", button.id === "zen-site-data-icon-button" && win.gURLBar.contains(button) &&
         !button.hidden && button.getBoundingClientRect().width > 0 && win.getComputedStyle(button).visibility === "visible", button.id);
@@ -2394,11 +2394,11 @@ async function phaseOne(mods) {
       const mainNode = action.widget.forWindow(main).node;
       const mainParent = mainNode.parentNode;
       const node = action.widget.forWindow(win).node;
-      const popupTitle = `Little Zen popup: ${url("extensions")}`;
+      const popupTitle = `my-zen popup: ${url("extensions")}`;
       const popupForWindow = () => [...win.document.querySelectorAll("browser")].find(b => b.contentTitle === popupTitle);
       runCommand(win, "cmd_newNavigatorTab");
       win.gURLBar.searchMode = { source: mods.UrlbarShared.RESULT_SOURCE.ZEN_ACTIONS };
-      await win.gURLBar.search("Little Zen Test Extension");
+      await win.gURLBar.search("my-zen Test Extension");
       await win.gURLBar.lastQueryContextPromise;
       const index = win.gURLBar.view.visibleResults.findIndex(r => r.payload.extensionId === EXTENSION_ID);
       check("profile extension actions appear in the palette", index >= 0);
@@ -2457,7 +2457,7 @@ async function phaseOne(mods) {
     let following = false;
     await drag(main, ids[0], ids.at(-1), {
       during: async () => {
-        following = nodeIn(main, ids[0]).hasAttribute("little-zen-dragging") &&
+        following = nodeIn(main, ids[0]).hasAttribute("my-zen-dragging") &&
           ids.slice(1).every(id => nodeIn(main, id).style.transform);
         await snapshot(main, resultPath("pinned-order-dragging.png"));
       },
@@ -2775,7 +2775,7 @@ async function phaseOne(mods) {
       const doc = win.document;
       return doc.documentElement.hasAttribute("customtitlebar") &&
         [...doc.querySelectorAll(".titlebar-buttonbox-container")].every(node => win.getComputedStyle(node).display === "none") &&
-        ["little-zen-close", "back-button", "forward-button", "reload-button", "urlbar-container", "little-zen-promote"]
+        ["my-zen-close", "back-button", "forward-button", "reload-button", "urlbar-container", "my-zen-promote"]
           .every(id => shown(win, id));
     };
     // A page in the main window that opens a popup the way a sign-in or
@@ -2827,31 +2827,31 @@ async function phaseOne(mods) {
       Math.abs(extension.outerWidth - 380) <= 1 && Math.abs(extension.outerHeight - 630) <= 1, [extension.outerWidth, extension.outerHeight]);
     check("extensions still see their own popup as a popup", windowManager.getWrapper(extension).type === "popup",
       windowManager.getWrapper(extension).type);
-    await wait(() => extension.document.documentElement.hasAttribute("little-zen-page-color"), "extension popup toolbar color");
+    await wait(() => extension.document.documentElement.hasAttribute("my-zen-page-color"), "extension popup toolbar color");
     check("the extension's popup toolbar takes on its page's color",
-      extension.document.documentElement.style.getPropertyValue("--little-zen-page-color") === "rgb(0, 0, 42)",
-      extension.document.documentElement.style.getPropertyValue("--little-zen-page-color"));
+      extension.document.documentElement.style.getPropertyValue("--my-zen-page-color") === "rgb(0, 0, 42)",
+      extension.document.documentElement.style.getPropertyValue("--my-zen-page-color"));
     extension.close();
     await wait(() => extension.closed, "extension popup closed");
     main.gBrowser.removeTab(asker);
 
-    Services.prefs.setBoolPref("littlezen.enabled", false);
+    Services.prefs.setBoolPref("myzen.enabled", false);
     try {
       const plain = await openPopup(url("popup-turned-off"));
-      check("with Little Zen off, a popup keeps Zen's look", !littleWindows.has(plain.popup) &&
-        !plain.popup.document.getElementById("little-zen-close"));
+      check("with my-zen off, a popup keeps Zen's look", !littleWindows.has(plain.popup) &&
+        !plain.popup.document.getElementById("my-zen-close"));
       plain.popup.close();
       await wait(() => plain.popup.closed, "plain popup closed");
       main.gBrowser.removeTab(plain.opener);
     } finally {
-      Services.prefs.clearUserPref("littlezen.enabled");
+      Services.prefs.clearUserPref("myzen.enabled");
     }
 
     const privateWin = main.OpenBrowserWindow({ private: true });
     await wait(() => privateWin.gZenStartup?.isReady, "private window ready");
     const privatePopup = await openPopup(url("private-popup"), privateWin);
     check("a private window's popup keeps Zen's look", !littleWindows.has(privatePopup.popup) &&
-      !privatePopup.popup.document.getElementById("little-zen-close"));
+      !privatePopup.popup.document.getElementById("my-zen-close"));
     privatePopup.popup.close();
     privateWin.close();
     await wait(() => privatePopup.popup.closed && privateWin.closed, "private windows closed");
@@ -2954,9 +2954,9 @@ async function phaseTwo(mods) {
     main.close();
     await wait(() => main.closed, "main window closed");
 
-    const menu = win.document.getElementById("little-zen-space-menu");
+    const menu = win.document.getElementById("my-zen-space-menu");
     const shown = new Promise(resolve => menu.addEventListener("popupshown", resolve, { once: true }));
-    menu.openPopup(win.document.getElementById("little-zen-promote"), "after_end");
+    menu.openPopup(win.document.getElementById("my-zen-promote"), "after_end");
     await Promise.race([shown, sleep(3000)]);
     const ids = [...menu.children].map(item => item.getAttribute("zen-workspace-id"));
     check("with no main window, the space menu lists the saved spaces", ids.includes(chosen?.uuid) && ids.length > 1, ids);
@@ -3052,7 +3052,7 @@ async function phaseFour(mods) {
   await scenario("pinned extensions in the nav bar", async () => {
     const [main] = browserWindows();
     check("separate toolbars are on", !Services.prefs.getBoolPref("zen.view.use-single-toolbar"));
-    const close = main.document.getElementById("little-zen-close");
+    const close = main.document.getElementById("my-zen-close");
     check("the main window x survives restarting with separate toolbars", close?.getBoundingClientRect().width > 0 &&
       close.parentNode === main.gZenVerticalTabsManager.actualWindowButtons &&
       [...main.document.querySelectorAll(".titlebar-buttonbox")].every(node => main.getComputedStyle(node).display === "none"));
@@ -3070,14 +3070,14 @@ async function phaseFour(mods) {
     check("dragging a nav bar pin doesn't run it", commands() === 1, commands());
     await snapshot(main, resultPath("pinned-order-nav-bar.png"));
 
-    Services.prefs.setBoolPref("littlezen.extensions.drag-reorder", false);
+    Services.prefs.setBoolPref("myzen.extensions.drag-reorder", false);
     try {
       const kept = pinned();
       await drag(main, kept[0], kept[2]);
       check("turning reordering off stops pin drags", pinned().join() === kept.join() &&
-        widgets.every(widget => !nodeIn(main, widget).hasAttribute("little-zen-dragging")), pinned());
+        widgets.every(widget => !nodeIn(main, widget).hasAttribute("my-zen-dragging")), pinned());
     } finally {
-      Services.prefs.clearUserPref("littlezen.extensions.drag-reorder");
+      Services.prefs.clearUserPref("myzen.extensions.drag-reorder");
     }
   });
 }

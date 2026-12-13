@@ -1,14 +1,14 @@
 {
   "manifest_version": 2,
-  "name": "Little Zen Test Extension",
+  "name": "my-zen Test Extension",
   "version": "1.0",
   "browser_specific_settings": {
-    "gecko": { "id": "littlezen-test@example.invalid" }
+    "gecko": { "id": "myzen-test@example.invalid" }
   },
   "permissions": ["tabs"],
   "background": { "scripts": ["background.js"] },
   "browser_action": {
-    "default_title": "Little Zen Test Extension",
+    "default_title": "my-zen Test Extension",
     "default_area": "navbar",
     "default_popup": "popup.html"
   },

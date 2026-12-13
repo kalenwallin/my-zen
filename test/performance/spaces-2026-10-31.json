@@ -2,7 +2,7 @@
   "date": "2026-10-31",
   "zenVersion": "1.24b",
   "zenBuild": "20261029123729",
-  "littleZenVersion": "0.6.0",
+  "myZenVersion": "0.6.0",
   "fixture": {
     "pinnedTabs": 551,
     "spaces": 19,

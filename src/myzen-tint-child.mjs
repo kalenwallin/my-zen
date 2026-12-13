@@ -1,6 +1,6 @@
 // Runs in the page's own process and reports the color along the page's top
-// edge, so a little window's toolbar can take it on. LittleZenTintParent in
-// littlezen.sys.mjs applies it. Little Zen only starts this for pages in a
+// edge, so a little window's toolbar can take it on. MyZenTintParent in
+// myzen.sys.mjs applies it. my-zen only starts this for pages in a
 // little window, so other windows don't pay for it.
 
 // What's on screen, scrolled and with fixed headers in place, without forcing
@@ -52,7 +52,7 @@ function edgeColor(data) {
   return [r, g, b].map(value => Math.round(value / count));
 }
 
-export class LittleZenTintChild extends JSWindowActorChild {
+export class MyZenTintChild extends JSWindowActorChild {
   #paints = null;
   #timer = null;
   #pending = false;
@@ -63,7 +63,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
   #sent = null;
 
   receiveMessage({ name }) {
-    if (name === "LittleZenTint:Watch") {
+    if (name === "MyZenTint:Watch") {
       this.#watch();
       this.#sent = null;
       // A new page that hasn't painted yet is still blank, while the old one
@@ -71,7 +71,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
       if (!this.contentWindow.windowUtils.paintingSuppressed) {
         this.#sample();
       }
-    } else if (name === "LittleZenTint:Unwatch") {
+    } else if (name === "MyZenTint:Unwatch") {
       this.#unwatch();
     }
   }
@@ -207,7 +207,7 @@ export class LittleZenTintChild extends JSWindowActorChild {
     this.#shown = true;
     if (color.join() !== this.#sent) {
       this.#sent = color.join();
-      this.sendAsyncMessage("LittleZenTint:Color", color);
+      this.sendAsyncMessage("MyZenTint:Color", color);
     }
   }
 }
