@@ -87,7 +87,6 @@ const MULTI_TAB_MENU_EXTRAS = [
   "#context_closeDuplicateTabs",
 ];
 const FOLDER_MENU_EXTRAS = [
-  "#context_zenFolderRename",
   "#context_zenFolderChangeIcon",
   "#context_zenShareFolder",
   "#context_zenFolderUnpack",
@@ -628,7 +627,9 @@ function styleSidebar(win) {
 
 // The tab context menu leaves out the items in TAB_MENU_EXTRAS, and those
 // listed for a single tab or for several selected tabs. A folder's menu leaves
-// out FOLDER_MENU_EXTRAS, and the sidebar's own leaves out SIDEBAR_MENU_EXTRAS.
+// out FOLDER_MENU_EXTRAS, and Rename Folder while the sidebar is collapsed,
+// since Zen edits the name in place and there's no name to edit then. The
+// sidebar's own menu leaves out SIDEBAR_MENU_EXTRAS.
 // macOS shows these menus natively, which follows the
 // hidden attribute rather than CSS. Firefox and Zen set that
 // attribute on some items every time the menu opens, some of them late, so the
@@ -641,7 +642,10 @@ function shortenTabMenus(win) {
     const tab = trigger?.tab || trigger?.closest?.("tab") || gBrowser.selectedTab;
     return [...TAB_MENU_EXTRAS, ...(tab?.multiselected ? MULTI_TAB_MENU_EXTRAS : SINGLE_TAB_MENU_EXTRAS)];
   });
-  shortenMenu(win, "zenFolderActions", () => FOLDER_MENU_EXTRAS);
+  shortenMenu(win, "zenFolderActions", () =>
+    win.document.documentElement.hasAttribute("zen-sidebar-expanded")
+      ? FOLDER_MENU_EXTRAS
+      : [...FOLDER_MENU_EXTRAS, "#context_zenFolderRename"]);
   shortenMenu(win, "toolbar-context-menu", () => SIDEBAR_MENU_EXTRAS);
 }
 

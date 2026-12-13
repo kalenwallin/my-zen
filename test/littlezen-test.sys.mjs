@@ -1435,20 +1435,36 @@ async function phaseOne(mods) {
       Services.prefs.clearUserPref("littlezen.tabs.short-context-menu");
     }
     const folderMenu = main.document.getElementById("zenFolderActions");
-    const showFolder = async () => {
+    // Without a folder's name to open on, the menu opens on a tab, which shows
+    // its items but leaves Zen without a folder for them to act on.
+    const openFolder = async name => {
       const shown = new Promise(resolve => folderMenu.addEventListener("popupshown", resolve, { once: true }));
-      folderMenu.openPopup(first, "after_start");
+      if (name) {
+        // A right-click on the folder's name, without the mouse.
+        const click = new main.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+        name.addEventListener("contextmenu", event => event.preventDefault(), { once: true });
+        name.dispatchEvent(click);
+        folderMenu.openPopup(name, "after_start", 0, 0, true, false, click);
+      } else {
+        folderMenu.openPopup(first, "after_start");
+      }
       await shown;
-      const visible = [...folderMenu.children].filter(node => !node.hidden)
+      return [...folderMenu.children].filter(node => !node.hidden)
         .map(node => node.localName === "menuseparator" ? "---" : node.id);
+    };
+    const hideFolder = async () => {
       const hidden = new Promise(resolve => folderMenu.addEventListener("popuphidden", resolve, { once: true }));
       folderMenu.hidePopup();
       await hidden;
+    };
+    const showFolder = async name => {
+      const visible = await openFolder(name);
+      await hideFolder();
       return visible;
     };
     const folder = await showFolder();
     check("a folder gets the short context menu",
-      folder.join(" ") === "context_zenFolderUnloadAll context_zenFolderNewSubfolder --- context_zenChangeFolderSpace context_zenFolderToSpace --- context_zenFolderDelete",
+      folder.join(" ") === "context_zenFolderRename --- context_zenFolderUnloadAll context_zenFolderNewSubfolder --- context_zenChangeFolderSpace context_zenFolderToSpace --- context_zenFolderDelete",
       folder);
     Services.prefs.setBoolPref("littlezen.tabs.short-context-menu", false);
     try {
@@ -1492,6 +1508,30 @@ async function phaseOne(mods) {
     main.gBrowser.clearMultiSelectedTabs();
     const ungroup = main.document.getElementById("context_ungroupTab");
     const tabFolder = main.gZenFolders.createFolder([first], { label: "Menu folder" });
+    const onFolder = await openFolder(tabFolder.labelElement);
+    folderMenu.activateItem(main.document.getElementById("context_zenFolderRename"));
+    await wait(() => folderMenu.state === "closed", "folder menu closed");
+    await wait(() => main.document.getElementById("tab-label-input")?.previousElementSibling === tabFolder.labelElement,
+      "folder name ready to edit");
+    const nameField = main.document.getElementById("tab-label-input");
+    nameField.value = "Renamed folder";
+    nameField.dispatchEvent(new main.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(() => tabFolder.label === "Renamed folder", "folder renamed");
+    check("Rename Folder renames the folder in place",
+      onFolder[0] === "context_zenFolderRename" && tabFolder.label === "Renamed folder" &&
+      !main.document.getElementById("tab-label-input"),
+      { onFolder, label: tabFolder.label });
+    Services.prefs.setBoolPref("zen.view.sidebar-expanded", false);
+    try {
+      await wait(() => !main.document.documentElement.hasAttribute("zen-sidebar-expanded"), "sidebar collapsed");
+      const collapsed = await showFolder(tabFolder.labelElement);
+      check("a collapsed sidebar leaves Rename Folder out of the folder menu",
+        !collapsed.includes("context_zenFolderRename") && collapsed.includes("context_zenFolderDelete") && tidy(collapsed),
+        collapsed);
+    } finally {
+      Services.prefs.clearUserPref("zen.view.sidebar-expanded");
+    }
+    await wait(() => main.document.documentElement.hasAttribute("zen-sidebar-expanded"), "sidebar expanded");
     // Zen turns Firefox's tab groups off by default, which hides this item.
     Services.prefs.setBoolPref("browser.tabs.groups.enabled", true);
     try {
