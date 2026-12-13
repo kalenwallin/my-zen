@@ -1759,6 +1759,93 @@ async function phaseOne(mods) {
     await IOUtils.writeJSON(resultPath("routed.json"), { space: routed.uuid, container: identity.userContextId });
   });
 
+  await scenario("open in a chosen space", async () => {
+    const spaces = main.gZenWorkspaces;
+    const chosen = await spaces.createAndSaveWorkspace("Chosen");
+    await spaces.changeWorkspace(firstSpace);
+    const inMain = link => spaces.allStoredTabs.find(tab => tab.linkedBrowser.currentURI.spec === link);
+    const spaceOf = tab => tab?.getAttribute("zen-workspace-id");
+
+    const win = await openLittle(url("chosen-space"));
+    const doc = win.document;
+    const button = doc.getElementById("little-zen-promote");
+    const menu = doc.getElementById("little-zen-space-menu");
+    const box = button.getBoundingClientRect();
+    const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+
+    button.dispatchEvent(new win.MouseEvent("mouseover", { bubbles: true }));
+    const tooltip = button.getAttribute("tooltiptext");
+    check("the promote tooltip names the space ⌘O uses and how to choose another",
+      tooltip === `Open in ${firstSpace.name} (⌘O)\nRight-click or hold to choose a space`, tooltip);
+
+    const shown = new Promise(resolve => menu.addEventListener("popupshown", resolve, { once: true }));
+    win.synthesizeMouseEvent("contextmenu", x, y, { button: 2 });
+    await Promise.race([shown, sleep(3000)]);
+    check("right-clicking the promote button opens the space menu", menu.state === "open", menu.state);
+    const items = () => [...menu.children];
+    const ids = items().map(item => item.getAttribute("zen-workspace-id"));
+    check("the space menu lists every space, in sidebar order",
+      ids.join() === spaces.getWorkspaces().map(space => space.uuid).join(), ids);
+    check("the space menu names spaces the way Zen does", items().at(-1)?.getAttribute("label") === "Chosen",
+      items().map(item => item.getAttribute("label")));
+    const checked = items().filter(item => item.getAttribute("checked") === "true").map(item => item.getAttribute("zen-workspace-id"));
+    check("the space ⌘O uses is checked", checked.join() === firstSpace.uuid, checked);
+    menu.hidePopup();
+    await wait(() => menu.state === "closed", "space menu closed");
+
+    win.synthesizeMouseEvent("mousedown", x, y, { button: 0, clickCount: 1 });
+    await wait(() => menu.state === "open", "space menu opened by holding the button", 3000);
+    win.synthesizeMouseEvent("mouseup", x, y, { button: 0, clickCount: 1 });
+    await sleep(500);
+    check("holding the promote button opens the space menu", menu.state === "open", menu.state);
+    check("releasing the hold doesn't promote", !win.closed && !inMain(url("chosen-space")));
+
+    const idBefore = documentId(win.gBrowser.selectedBrowser);
+    menu.activateItem(items().find(item => item.getAttribute("zen-workspace-id") === chosen.uuid));
+    await wait(() => win.closed && inMain(url("chosen-space")), "page promoted into the chosen space");
+    const adopted = inMain(url("chosen-space"));
+    check("choosing a space promotes the page into it", spaceOf(adopted) === chosen.uuid, spaceOf(adopted));
+    await wait(() => spaces.activeWorkspace === chosen.uuid, "main shows the chosen space");
+    check("the main window switches to the chosen space", spaces.activeWorkspace === chosen.uuid);
+    check("the promoted page is selected there", main.gBrowser.selectedTab === adopted);
+    check("promoting into a chosen space doesn't reload", documentId(adopted?.linkedBrowser) === idBefore);
+
+    // The palette offers the same choice, as Zen's "Focus on" a space does.
+    await spaces.changeWorkspace(firstSpace);
+    const paletteWin = await openLittle(url("palette-space"));
+    const bar = paletteWin.gURLBar;
+    const shownSpaces = async (mode, text) => {
+      bar.searchMode = mode ? { source: mods.UrlbarShared.RESULT_SOURCE[mode] } : null;
+      await bar.search(text);
+      await bar.lastQueryContextPromise;
+      return bar.view.visibleResults.filter(result => result.commandId?.startsWith("littlezen:open-in-space-"));
+    };
+    const listed = (await shownSpaces("WORKSPACES", "")).map(result => result.payload.prettyName);
+    check("the palette's spaces mode lists every space to open the page in",
+      listed.join() === spaces.getWorkspaces().map(space => space.name).join(), listed);
+    const typed = await shownSpaces(null, "chosen");
+    check("typing a space's name offers to open the page there",
+      typed.length === 1 && typed[0].payload.title === "Open in" && typed[0].payload.prettyName === "Chosen",
+      typed.map(result => [result.payload.title, result.payload.prettyName]));
+    const others = await shownSpaces(null, "pen");
+    check("other text doesn't offer spaces", others.length === 0, others.map(result => result.payload.prettyName));
+    await shownSpaces(null, "chosen");
+    const index = bar.view.visibleResults.findIndex(result => result.commandId === `littlezen:open-in-space-${chosen.uuid}`);
+    if (index < 0) {
+      throw new Error("Open in Chosen is missing from the rendered results");
+    }
+    bar.view.selectedRowIndex = index;
+    pressEnter(paletteWin);
+    await wait(() => paletteWin.closed && inMain(url("palette-space")), "palette promoted the page");
+    check("picking Open in from the palette promotes into that space",
+      spaceOf(inMain(url("palette-space"))) === chosen.uuid, spaceOf(inMain(url("palette-space"))));
+
+    await spaces.changeWorkspace(firstSpace);
+    for (const link of [url("chosen-space"), url("palette-space")]) {
+      if (inMain(link)) main.gBrowser.removeTab(inMain(link));
+    }
+  });
+
   await scenario("palette opens", async () => {
     const win = await openLittle(url("palette"));
     const tabsBefore = urlsIn(main).length;
@@ -2856,6 +2943,36 @@ async function phaseTwo(mods) {
     check("that promote doesn't reload", documentId(tabFor(opened, url("no-main"))?.linkedBrowser) === idBefore);
     await wait(() => littleWindows.size === 0, "little window forgotten");
     check("every little window is accounted for", littleWindows.size === 0, littleWindows.size);
+  });
+
+  await scenario("open in a chosen space with no main window", async () => {
+    const main = browserWindows().find(w => w.toolbar.visible);
+    await main.gZenWorkspaces.promiseInitialized;
+    const chosen = main.gZenWorkspaces.getWorkspaces().find(space => space.uuid !== main.gZenWorkspaces.activeWorkspace);
+    const win = await openLittle(url("no-main-chosen"));
+    const idBefore = documentId(win.gBrowser.selectedBrowser);
+    main.close();
+    await wait(() => main.closed, "main window closed");
+
+    const menu = win.document.getElementById("little-zen-space-menu");
+    const shown = new Promise(resolve => menu.addEventListener("popupshown", resolve, { once: true }));
+    menu.openPopup(win.document.getElementById("little-zen-promote"), "after_end");
+    await Promise.race([shown, sleep(3000)]);
+    const ids = [...menu.children].map(item => item.getAttribute("zen-workspace-id"));
+    check("with no main window, the space menu lists the saved spaces", ids.includes(chosen?.uuid) && ids.length > 1, ids);
+    menu.activateItem([...menu.children].find(item => item.getAttribute("zen-workspace-id") === chosen?.uuid));
+
+    let opened;
+    const inOpened = () => opened?.gZenWorkspaces?.allStoredTabs?.find(tab => tab.linkedBrowser.currentURI.spec === url("no-main-chosen"));
+    await wait(() => (opened = browserWindows().find(w => w.toolbar.visible)) && inOpened() &&
+      opened.gZenWorkspaces.activeWorkspace === chosen?.uuid, "new main window shows the chosen space");
+    const adopted = inOpened();
+    check("choosing a space with no main window opens one in that space",
+      adopted?.getAttribute("zen-workspace-id") === chosen?.uuid && opened.gZenWorkspaces.activeWorkspace === chosen?.uuid,
+      [adopted?.getAttribute("zen-workspace-id"), opened?.gZenWorkspaces.activeWorkspace, chosen?.uuid]);
+    check("the page is selected there", opened?.gBrowser.selectedTab === adopted);
+    check("that promote doesn't reload either", documentId(adopted?.linkedBrowser) === idBefore);
+    await wait(() => littleWindows.size === 0, "chosen-space little window forgotten");
   });
 
   await scenario("links with no main window", async () => {

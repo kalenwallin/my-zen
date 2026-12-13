@@ -109,6 +109,9 @@ const FEATURES = `titlebar,close,resizable,minimizable,scrollbars,status,width=$
 // How far below the pointer a torn-off tab's little window starts, so the
 // pointer lands on its toolbar.
 const TOOLBAR_GRAB = 20;
+// How long to hold the promote button before its space menu opens, as for
+// Firefox's back and forward buttons.
+const SPACE_MENU_HOLD_MS = 500;
 const LINK_HANDLER_CONTRACT = "@littlezen/link-handler;1";
 const LINK_HANDLER_CID = Components.ID("{f531cbf5-025c-49b1-8c6c-f08cb6efc076}");
 // Window options Firefox reads to hide an extension popup's toolbar, and to
@@ -1226,7 +1229,50 @@ function outlinePage(win) {
   );
 }
 
-export async function promote(win) {
+// Where promoting a little window's page takes it: a main window, its spaces,
+// and the space the page lands in. That's the chosen space, then the one the
+// window's link routes to, then the main window's active space. A main window
+// already showing that space takes the page, so no other window switches
+// space. Otherwise it's the window Zen routes the page's address to. With no
+// main window open, the spaces come from Zen's saved sidebar.
+function promoteTarget(win, chosenSpace = null) {
+  const wanted = chosenSpace ?? littleWindows.get(win) ?? null;
+  const top = lazy.BrowserWindowTracker.getTopWindow({ private: false });
+  if (!top) {
+    const spaces = lazy.ZenSessionStore.getClonedSpaces();
+    const id = wanted ?? lastActiveSpace;
+    return {
+      main: null,
+      spaces,
+      spaceId: spaces.some(space => space.uuid === id) ? id : null,
+    };
+  }
+  const main =
+    (wanted &&
+      lazy.BrowserWindowTracker.getOrderedWindows({ private: false }).find(
+        other =>
+          !other.closed &&
+          other.toolbar.visible &&
+          !littleWindows.has(other) &&
+          other.gZenWorkspaces?.activeWorkspace === wanted
+      )) ||
+    getNormalWindow.call(
+      lazy.gZenSpaceRoutingManager,
+      win.gBrowser.selectedBrowser.currentURI,
+      top
+    );
+  const spaces = main.gZenWorkspaces;
+  return {
+    main,
+    spaces: spaces.getWorkspaces(),
+    spaceId: spaces.getWorkspaceFromId(wanted)
+      ? wanted
+      : spaces.activeWorkspace,
+  };
+}
+
+// Moves the little window's page into a normal tab, in chosenSpace if given.
+export async function promote(win, chosenSpace = null) {
   if (!littleWindows.has(win)) {
     return null;
   }
@@ -1236,38 +1282,63 @@ export async function promote(win) {
   }
   promotingTabs.add(tab);
   try {
-    const spaceId = littleWindows.get(win);
     const browser = tab.linkedBrowser;
     // Flush before moving so a newly loaded page survives session restore.
     await lazy.TabStateFlusher.flush(browser);
     // The main window watches the page again if it shows it.
     watchPageColor(browser, false);
 
-    const top = lazy.BrowserWindowTracker.getTopWindow({ private: false });
-    if (!top) {
-      // replaceTabWithWindow refuses to move a window's only tab.
-      return win.openDialog(
-        AppConstants.BROWSER_CHROME_URL,
-        "_blank",
-        "chrome,dialog=no,all",
-        tab
-      );
+    const { main, spaceId } = promoteTarget(win, chosenSpace);
+    if (!main) {
+      return openMainWindowWithTab(win, tab, spaceId);
     }
-
-    const main = getNormalWindow.call(
-      lazy.gZenSpaceRoutingManager,
-      browser.currentURI,
-      top
-    );
-    const adopted = main.gBrowser.adoptTab(tab, {
-      spaceId: spaceId ?? main.gZenWorkspaces.activeWorkspace,
-    });
+    const adopted = main.gBrowser.adoptTab(tab, { spaceId });
     await main.gZenWorkspaces.switchTabIfNeeded(adopted);
     main.focus();
     return adopted;
   } finally {
     promotingTabs.delete(tab);
   }
+}
+
+// replaceTabWithWindow refuses to move a window's only tab, so open a main
+// window around it instead, the way a torn-off tab gets one. That window
+// starts in a space of its own choosing, so move the tab into spaceId after.
+async function openMainWindowWithTab(win, tab, spaceId) {
+  const key = tab.linkedBrowser.permanentKey;
+  const main = win.openDialog(
+    AppConstants.BROWSER_CHROME_URL,
+    "_blank",
+    "chrome,dialog=no,all",
+    tab
+  );
+  if (!spaceId) {
+    return main;
+  }
+  const topics = ["browser-delayed-startup-finished", "domwindowclosed"];
+  await new Promise(resolve => {
+    const done = subject => {
+      if (subject === main) {
+        topics.forEach(topic => Services.obs.removeObserver(done, topic));
+        resolve();
+      }
+    };
+    topics.forEach(topic => Services.obs.addObserver(done, topic));
+  });
+  if (main.closed) {
+    return main;
+  }
+  const spaces = main.gZenWorkspaces;
+  await spaces.promiseInitialized;
+  // The swap gives the page's browser the key it had in the little window.
+  const adopted = (spaces.allStoredTabs ?? main.gBrowser.tabs).find(
+    other => other.linkedBrowser?.permanentKey === key
+  );
+  if (adopted && !main.closed) {
+    spaces.moveTabToWorkspace(adopted, spaceId);
+    await spaces.switchTabIfNeeded(adopted);
+  }
+  return main;
 }
 
 // Popups get a read-only address bar. Unlocking it is all Zen's ⌘T needs.
@@ -1783,21 +1854,48 @@ function limitPaletteProviders() {
     }
     // Zen checks availability against the main window. Build the small set of
     // page actions against this window, reusing Zen's labels, icons and picker.
+    // Zen's "Focus on" a space becomes "Open in" a space, which promotes the
+    // page there, and the spaces search mode lists only those.
     const { RESULT_SOURCE, RESULT_TYPE } = lazy.UrlbarShared;
-    if (queryContext.searchMode?.source === RESULT_SOURCE.WORKSPACES) {
-      return;
-    }
     const query = queryContext.trimmedLowerCaseSearchString;
+    const spacesMode =
+      queryContext.searchMode?.source === RESULT_SOURCE.WORKSPACES;
     const commandsMode =
-      queryContext.searchMode?.source === RESULT_SOURCE.ZEN_ACTIONS;
-    const available = lazy.globalActions.filter(
-      action => PALETTE_ACTIONS.has(action.command) && action.isAvailable(win)
-    );
-    const addons = await lazy.AddonManager.getAddonsByTypes(["extension"]);
+      spacesMode || queryContext.searchMode?.source === RESULT_SOURCE.ZEN_ACTIONS;
+    const available = spacesMode
+      ? []
+      : lazy.globalActions.filter(
+          action => PALETTE_ACTIONS.has(action.command) && action.isAvailable(win)
+        );
+    let target = { main: null, spaces: [] };
+    try {
+      target = promoteTarget(win);
+    } catch (e) {
+      console.error("[LittleZen] No spaces in the palette:", e);
+    }
+    for (const space of target.spaces) {
+      available.push({
+        label: "Open in",
+        // Like Zen's "Focus on", match the space's name only.
+        matches: space.name,
+        icon: "chrome://browser/skin/zen-icons/open.svg",
+        commandId: `littlezen:open-in-space-${space.uuid}`,
+        command: () =>
+          promote(win, space.uuid).catch(e => console.error("[LittleZen]", e)),
+        prettyName: space.name,
+        prettyIcon: space.icon,
+        accentColor: target.main?.gZenWorkspaces
+          .workspaceElement(space.uuid)
+          ?.style.getPropertyValue("--zen-primary-color"),
+      });
+    }
+    const addons = spacesMode
+      ? []
+      : await lazy.AddonManager.getAddonsByTypes(["extension"]);
     if (queryContext.canceled || win.closed) {
       return;
     }
-    for (const policy of win.gUnifiedExtensions.getActivePolicies()) {
+    for (const policy of spacesMode ? [] : win.gUnifiedExtensions.getActivePolicies()) {
       if (!win.gUnifiedExtensions.browserActionFor(policy)) {
         continue;
       }
@@ -1812,16 +1910,17 @@ function limitPaletteProviders() {
     }
     let index = 0;
     for (const action of available) {
+      const text = (action.matches ?? action.label)?.toLowerCase();
       if (
-        !action.label ||
+        !text ||
         (!query && !commandsMode) ||
-        !query.split(/\s+/).every(word => action.label.toLowerCase().includes(word))
+        !query.split(/\s+/).every(word => text.includes(word))
       ) {
         continue;
       }
       const result = new lazy.UrlbarResult({
         type: RESULT_TYPE.DYNAMIC,
-        source: RESULT_SOURCE.ZEN_ACTIONS,
+        source: spacesMode ? RESULT_SOURCE.WORKSPACES : RESULT_SOURCE.ZEN_ACTIONS,
         payload: {
           title: action.label,
           suggestion: action.label,
@@ -1829,12 +1928,19 @@ function limitPaletteProviders() {
           extensionId: action.extensionId,
           dynamicType: "zen-actions",
           zenAction: true,
-          query: commandsMode ? action.label : queryContext.searchString,
+          query: spacesMode
+            ? action.prettyName
+            : commandsMode
+              ? action.label
+              : queryContext.searchString,
           icon: action.icon,
           shortcutContent: "",
           keywords: action.label.split(" "),
+          prettyName: action.prettyName,
+          prettyIcon: action.prettyIcon,
+          accentColor: action.accentColor,
         },
-        heuristic: commandsMode && index === 0 && query.length > 1,
+        heuristic: commandsMode && !spacesMode && index === 0 && query.length > 1,
         suggestedIndex: index + 1,
       });
       result.commandId = action.commandId;
@@ -2065,6 +2171,98 @@ function squarePageTop(win) {
   );
 }
 
+// Right-clicking or holding the promote button lists the spaces the page can
+// open in, the way back and forward list history. The space ⌘O would use is
+// checked. Dragging down out of the button opens the menu right away.
+function addSpaceMenu(win, button) {
+  const { document } = win;
+  const popup = document.createXULElement("menupopup");
+  popup.id = "little-zen-space-menu";
+  popup.addEventListener("popupshowing", event => {
+    if (event.target === popup) {
+      fillSpaceMenu(win, popup);
+    }
+  });
+  popup.addEventListener("command", event => {
+    const space = event.target.getAttribute("zen-workspace-id");
+    promote(win, space).catch(e => console.error("[LittleZen]", e));
+  });
+  document.getElementById("mainPopupSet").append(popup);
+  button.setAttribute("context", popup.id);
+
+  let timer = null;
+  const cancel = () => {
+    win.clearTimeout(timer);
+    timer = null;
+  };
+  const open = () => {
+    cancel();
+    popup.openPopup(button, "after_end");
+  };
+  button.addEventListener("mousedown", event => {
+    // On macOS, a Ctrl-click is a right-click, which opens the menu itself.
+    if (event.button === 0 && !event.ctrlKey && popup.state === "closed") {
+      timer = win.setTimeout(open, SPACE_MENU_HOLD_MS);
+    }
+  });
+  button.addEventListener("mouseup", cancel);
+  button.addEventListener("mouseleave", event => {
+    if (!timer) {
+      return;
+    }
+    const box = button.getBoundingClientRect();
+    if (
+      event.clientY >= box.bottom &&
+      event.clientX >= box.left &&
+      event.clientX <= box.right
+    ) {
+      open();
+    } else {
+      cancel();
+    }
+  });
+
+  // Name the space ⌘O would use, which changes as main windows switch spaces.
+  button.addEventListener("mouseover", () => {
+    const { spaces, spaceId } = promoteTarget(win);
+    const name = spaces.find(space => space.uuid === spaceId)?.name;
+    const action = `Open in ${name ?? "main window"}`;
+    button.setAttribute("aria-label", action);
+    button.setAttribute(
+      "tooltiptext",
+      spaces.length > 1
+        ? `${action} (⌘O)\nRight-click or hold to choose a space`
+        : `${action} (⌘O)`
+    );
+  });
+  return popup;
+}
+
+// One item per space, labeled the way Zen's own space menus label them.
+function fillSpaceMenu(win, popup) {
+  const { spaces, spaceId } = promoteTarget(win);
+  popup.replaceChildren(
+    ...spaces.map(space => {
+      const item = win.document.createXULElement("menuitem");
+      item.setAttribute("zen-workspace-id", space.uuid);
+      item.setAttribute("type", "radio");
+      if (space.uuid === spaceId) {
+        item.setAttribute("checked", "true");
+      }
+      const svg = space.icon?.endsWith(".svg");
+      item.setAttribute(
+        "label",
+        space.icon && !svg ? `${space.icon}  ${space.name}` : space.name
+      );
+      if (svg) {
+        item.classList.add("zen-workspace-context-icon");
+        item.setAttribute("image", space.icon);
+      }
+      return item;
+    })
+  );
+}
+
 function setUpLittleWindow(win) {
   lazy.SessionStore.setCustomWindowValue(win, SESSION_MARK, "true");
   unlockPalette(win);
@@ -2075,10 +2273,19 @@ function setUpLittleWindow(win) {
   button.className = "toolbarbutton-1";
   button.setAttribute("tooltiptext", "Open in main window (⌘O)");
   button.setAttribute("image", "chrome://browser/skin/zen-icons/open.svg");
-  button.addEventListener("command", () =>
-    promote(win).catch(e => console.error("[LittleZen]", e))
-  );
   win.document.getElementById("urlbar-container")?.after(button);
+  let spaceMenu = null;
+  try {
+    spaceMenu = addSpaceMenu(win, button);
+  } catch (e) {
+    console.error("[LittleZen] Space menu not added:", e);
+  }
+  button.addEventListener("command", () => {
+    // Releasing a press that opened the menu isn't a click on the button.
+    if (!spaceMenu || spaceMenu.state === "closed") {
+      promote(win).catch(e => console.error("[LittleZen]", e));
+    }
+  });
   showExtensions(win);
 
   win.addEventListener(
