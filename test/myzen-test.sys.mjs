@@ -1398,7 +1398,7 @@ async function phaseOne(mods) {
     const single = await show([first]);
     await hide();
     check("a single tab gets the short context menu",
-      items(single) === "context_toggleMuteTab context_duplicateTab context_reopenInContainer context_closeTab context_closeDuplicateTabs" && tidy(single),
+      items(single) === "context_toggleMuteTab context_duplicateTab context_moveTabOptions context_reopenInContainer context_closeTab context_closeDuplicateTabs" && tidy(single),
       single);
     const several = await show([first, second]);
     await hide();
@@ -1416,7 +1416,7 @@ async function phaseOne(mods) {
     const pinned = await show([first]);
     await hide();
     check("a pinned tab keeps Edit Pinned URL",
-      items(pinned) === "context_toggleMuteTab context_duplicateTab context_reopenInContainer context_closeTab context_closeDuplicateTabs context_zen-edit-pinned-page" && tidy(pinned),
+      items(pinned) === "context_toggleMuteTab context_duplicateTab context_moveTabOptions context_reopenInContainer context_closeTab context_closeDuplicateTabs context_zen-edit-pinned-page" && tidy(pinned),
       pinned);
     main.gBrowser.unpinTab(first);
     Services.prefs.setBoolPref("myzen.tabs.short-context-menu", false);
@@ -1605,6 +1605,61 @@ async function phaseOne(mods) {
     rename?.dispatchEvent(new main.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await newFolder.delete();
     for (const tab of [third, fourth]) if (tab.isConnected) main.gBrowser.removeTab(tab);
+  });
+
+  await scenario("move a tab to another space", async () => {
+    const spaces = main.gZenWorkspaces;
+    const menu = main.document.getElementById("tabContextMenu");
+    const moveItem = main.document.getElementById("context_moveTabOptions");
+    const movePopup = main.document.getElementById("moveTabOptionsMenu");
+    const loaded = (tab, link) => wait(() => tab.linkedBrowser.browsingContext?.currentWindowGlobal?.documentURI?.spec === link, `${link} loaded`);
+    const openMenu = async () => {
+      main.gBrowser.clearMultiSelectedTabs();
+      const shown = new Promise(resolve => menu.addEventListener("popupshown", resolve, { once: true }));
+      menu.openPopup(tab, "after_start");
+      await Promise.race([shown, sleep(3000)]);
+      if (menu.state !== "open") throw new Error(`tab menu didn't open: ${menu.state}`);
+      await sleep(300);
+    };
+    const closeMenu = async () => {
+      if (menu.state === "closed") return;
+      menu.hidePopup();
+      await wait(() => menu.state === "closed", "tab menu closed", 3000);
+    };
+    // A failure in an earlier scenario can leave the menu open.
+    await closeMenu();
+    const lone = await spaces.createAndSaveWorkspace("Lone");
+    const tab = main.gBrowser.addTrustedTab(url("lone-tab"));
+    try {
+      await wait(() => spaces.activeWorkspace === lone.uuid, "new space shown");
+      main.gBrowser.selectedTab = tab;
+      await loaded(tab, url("lone-tab"));
+      await openMenu();
+      check("a space's only tab offers Move Tab", !moveItem.hidden && !moveItem.disabled,
+        { hidden: moveItem.hidden, disabled: moveItem.disabled });
+      const subShown = new Promise(resolve => movePopup.addEventListener("popupshown", resolve, { once: true }));
+      moveItem.openMenu(true);
+      await Promise.race([subShown, sleep(3000)]);
+      const spaceMenus = [...movePopup.children].filter(node => node.localName === "menu" && !node.hidden);
+      const labels = spaceMenus.map(node => node.getAttribute("label"));
+      check("Move Tab lists every space", labels.length === spaces.getWorkspaces().length &&
+        spaces.getWorkspaces().every(space => labels.some(label => label?.endsWith(space.name))), labels);
+      const unpinned = spaceMenus.find(node => node.getAttribute("label")?.endsWith(firstSpace.name))
+        ?.querySelector('[data-l10n-id="zen-move-tab-unpinned"]');
+      if (!unpinned) throw new Error(`no Unpinned item for ${firstSpace.name} in ${JSON.stringify(labels)}`);
+      unpinned.doCommand();
+      await wait(() => tab.getAttribute("zen-workspace-id") === firstSpace.uuid && spaces.activeWorkspace === firstSpace.uuid,
+        "tab moved to the first space");
+      check("picking a space in Move Tab moves a space's only tab there",
+        tab.getAttribute("zen-workspace-id") === firstSpace.uuid && !tab.pinned, tab.getAttribute("zen-workspace-id"));
+      check("the window follows the tab to its new space",
+        spaces.activeWorkspace === firstSpace.uuid && main.gBrowser.selectedTab === tab);
+      await closeMenu();
+    } finally {
+      if (tab.isConnected) main.gBrowser.removeTab(tab);
+      if (spaces.activeWorkspace !== firstSpace.uuid) await spaces.changeWorkspace(firstSpace);
+      await Promise.race([spaces.removeWorkspace(lone.uuid), sleep(3000)]);
+    }
   });
 
   await scenario("duplicate tab shortcut", async () => {

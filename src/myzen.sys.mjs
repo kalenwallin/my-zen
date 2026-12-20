@@ -78,7 +78,6 @@ const SINGLE_TAB_MENU_EXTRAS = [
   "#context_unpinTab",
   "#context_askChat",
   "#context_bookmarkTab",
-  "#context_moveTabOptions",
   "#context_zen-reset-pinned-tab",
 ];
 const MULTI_TAB_MENU_EXTRAS = [
