@@ -1,6 +1,10 @@
+![MyZen cover art](.github/readme/cover.png)
+
 # my-zen
 
 Little Arc-style windows for [Zen Browser](https://github.com/zen-browser/desktop). Links from other apps open in a small window that you can navigate and close without touching your main window, or promote into a normal tab.
+
+![MyZen screenshots](.github/readme/screenshots.png)
 
 It runs as a chrome script in your Zen profile, so it doesn't need a Zen rebuild, and Zen's updater leaves it alone.
 
